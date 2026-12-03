@@ -65,8 +65,8 @@ so the payloads of a proxied type are those of `try_to_proxy` or `try_from_proxy
 For example, this struct has padding in memory, so it can't be `BitsLoadable`, but it can be encoded
 as a tuple, which has no padding in its encoding:
 
-```julia
-using Inscription: Inscription, Proxy, Endianness
+```jldoctest
+using Inscription: Inscription, Proxy, Endianness, LittleEndian, decode
 
 struct Record
     kind::UInt8
@@ -78,6 +78,13 @@ Inscription.try_to_proxy(x::Record, ::Endianness) = (x.kind, x.id)
 function Inscription.try_from_proxy(::Type{Record}, (kind, id)::Tuple{UInt8, UInt32}, ::Endianness)
     return Record(kind, id)
 end
+
+record = decode([0x01, 0x02, 0x00, 0x00, 0x00], Record, LittleEndian())
+(record.kind, record.id)
+
+# output
+
+(0x01, 0x00000002)
 ```
 
 The encoding of a `Record` is then 5 bytes: the `kind`, followed by the `id`.
@@ -140,7 +147,7 @@ To avoid method ambiguities and methods that are not called for some arguments:
 
 For example, for strings that are terminated by a zero byte:
 
-```julia
+```jldoctest
 using Inscription, BufferIO
 using Inscription.DecodeErrorKinds: EndOfInput, Truncated
 
@@ -158,6 +165,13 @@ function Inscription.try_load(io::AbstractBufReader, ::Type{CStr}, ::LittleEndia
     consume(io, length(buffer))
     return x
 end
+
+reader = CursorReader(b"abc\0de\0")
+(load(reader, CStr, LittleEndian()), load(reader, CStr, LittleEndian()))
+
+# output
+
+(CStr("abc"), CStr("de"))
 ```
 
 This is enough for `try_load` and `load` to work.
@@ -204,9 +218,9 @@ There is no interface to read 20 bits (2 bytes and half of the next byte).
 
 Therefore, any manual codec for OSP types must read an integer number of bytes, unpacking the bits by hand. This may be done by loading a wider type and casting to OSP, as in the example below. Note that in this case we still load an integer number of bytes, since 2 × 20 bits = 40 bits = 5 bytes.
 
-```julia
+```jldoctest
 using Core.Intrinsics: trunc_int
-using BufferIO: AbstractBufReader, get_nonempty_buffer, consume
+using BufferIO: AbstractBufReader, CursorReader, get_nonempty_buffer, consume
 using Inscription: decode, LittleEndian
 
 primitive type U20 20 end
@@ -218,4 +232,10 @@ function load_two_u20(io::AbstractBufReader)
     consume(io, 5)
     return (trunc_int(U20, a), trunc_int(U20, b >> 12))
 end
+
+load_two_u20(CursorReader([0x01, 0x02, 0x03, 0x04, 0x05]))
+
+# output
+
+(U20(0x30201), U20(0x05040))
 ```

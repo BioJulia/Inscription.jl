@@ -3,9 +3,8 @@
 
 Upper bound on the number of bytes of any encoding of a value of type `T` with `enc`,
 or [`Unbounded()`](@ref Unbounded) if there is none.
-Which of them is known when the caller is compiled.
-Throw an `ArgumentError` if there is no codec for `T` with `enc`.
 
+This function calls [`codec_max_encoded_size`](@ref) internally.
 Do not add methods to this function. Implement a codec instead, see [`Encoding`](@ref).
 
 # Examples
@@ -82,26 +81,16 @@ end
     try_decode(mem, [i::Integer,] ::Type{T}, enc::Encoding)::Union{T, DecodeError}
 
 Decode a `T` from `mem`, starting at index `i` (default: 1).
-Return the value, or a [`DecodeError`](@ref).
-`mem` is converted to `ImmutableMemoryView{UInt8}`.
+Return the value, or return a [`DecodeError`](@ref) if decoding failed.
+`mem` is converted to `ImmutableMemoryView{UInt8}` before decoding.
 
-The result is the same as decoding from `mem[i:end]`, but without creating the slice.
-`i` must be in `1:length(mem)+1`, or a `LightBoundsError` is thrown.
-
-To also get the index after the encoding, e.g. for types whose encodings vary in size,
-use [`try_decode_next`](@ref). Bytes after the encoding are ignored. To require that the
-encoding ends at the end of `mem`, use [`try_decode_exact`](@ref).
-
-The error kind is:
-* `EndOfInput` if no bytes remain;
-* `Truncated` if `mem` ends partway through an encoding;
-* `InvalidData` if the bytes are not a valid encoding. Then the error may have a payload
-  that tells why, see [`DecodeError`](@ref).
+`i` must be in `1:length(mem)+1`, or a `LightBoundsError` is thrown. This error check
+can be disabled with `@inbounds`. 
 
 To customize it for your own type, implement a codec, see [`Encoding`](@ref), or add a method
 to it, see [Overloading functions](@ref overloading).
 
-See also: [`decode`](@ref), [`try_load`](@ref)
+See also: [`decode`](@ref), [`try_load`](@ref), [`try_decode_next`](@ref), [`try_decode_exact`](@ref)
 
 # Examples
 ```jldoctest
@@ -132,14 +121,20 @@ end
 """
     decode(mem, [i::Integer,] ::Type{T}, enc::Encoding)::T
 
-Like [`try_decode`](@ref), but throw the [`DecodeError`](@ref) instead of returning it.
-`mem` is converted to `ImmutableMemoryView{UInt8}`.
+Decode a `T` from `mem`, starting at index `i` (default: 1).
+Return the value, or throw a [`DecodeError`](@ref) if decoding failed.
+`mem` is converted to `ImmutableMemoryView{UInt8}` before decoding.
+
+`i` must be in `1:length(mem)+1`, or a `LightBoundsError` is thrown.
+
+To customize it for your own type, implement a codec, see [`Encoding`](@ref), or add a method
+to it, see [Overloading functions](@ref overloading).
 
 In `@inbounds` context, the caller must guarantee that `i ≥ 1`, and that at the `MemoryView`
 has at least length `length(mem) ≥ i - 1 + max_encoded_size(T, enc)`. If that is
 [`Unbounded`](@ref), the caller must guarantee only that `i` is in `1:length(mem)+1`.
 
-See also: [`decode_next`](@ref)
+See also: [`try_decode`](@ref), [`load`](@ref), [`decode_next`](@ref), [`decode_exact`](@ref)
 
 # Examples
 ```jldoctest
@@ -638,33 +633,26 @@ bytes follow.
 codec_max_encoded_size(::Type, ::Encoding) = NoCodec()
 
 """
-    codec_try_decode(input::DecodeInput, ::Type{T}, ::E)::Union{Tuple{T, Int}, TooShort, Invalid}
+    codec_try_decode(
+        input::DecodeInput, ::Type{T}, ::E
+    )::Union{Tuple{T, Int}, TooShort, Invalid}
 
-Extension point of a hand-written codec for the value type `T` and the concrete encoding
-type `E`, see [`Encoding`](@ref). Never call it directly; call e.g. [`try_decode`](@ref).
-It is only needed for decoding: a codec that is only used for encoding need not implement it.
+Attempt to decode a `T` from the start of `input` and return it with the number of bytes it was
+decoded from, or else return [`TooShort`](@ref) or [`Invalid`](@ref) on error.
 
-Decode a `T` from the start of `input`, and return it with the number of bytes it was
-decoded from. Return an [`Invalid`](@ref) if the bytes are not a valid encoding. Its
-payload may tell why, and must be of the type
-[`codec_decode_invalid_type(T, E())`](@ref codec_decode_invalid_type), which defaults to
-`Nothing`, the type of `Invalid()`.
+This function should not be called directly. Add a method to this function under a [`Manual`](@ref)
+codec scheme to implement decoding for a codec.
 
-Read `input` only through [`require_bytes`](@ref), [`peek_byte`](@ref) and
-[`decode_field`](@ref), and return their [`TooShort`](@ref) with [`@?`](@ref). The codec
-never handles a short input itself, see [`DecodeInput`](@ref).
+For more details, see the extended help below
 
-An implementation must follow this contract:
-* **Pure.** The result depends only on the bytes it read from `input`. The codec may be
-  run more than once for the same bytes, e.g. again after returning `TooShort`, once
-  more bytes are available.
-* **Counted.** On success, the returned byte count is positive, and at most the number of
-  bytes read. Bytes after the encoding that decide the result, e.g. a terminator, are
-  read but not counted.
+# Examples
+```jldoctest
+using Inscription: DecodeInput, require_bytes
 
-For example, for a 24-bit unsigned integer `U24` encoded in 3 bytes:
+struct U24
+    x::UInt32
+end
 
-```julia
 Inscription.codec_max_encoded_size(::Type{U24}, ::BigEndian) = Val(3)
 
 @inline function Inscription.codec_try_decode(input::DecodeInput, ::Type{U24}, ::BigEndian)
@@ -672,30 +660,44 @@ Inscription.codec_max_encoded_size(::Type{U24}, ::BigEndian) = Val(3)
     # `b` has length 3, so these are in bounds, and their checks are removed
     return (U24((UInt32(b[1]) << 16) | (UInt32(b[2]) << 8) | UInt32(b[3])), 3)
 end
+
+decode([0x01, 0x02, 0x03], U24, BigEndian()).x
+
+# output
+
+0x00010203
 ```
 
-An encoding whose end is decided by the byte after it looks at that byte with
-`peek_byte`. For example, for the decimal digits of a `UInt8`:
+# Extended help
+## Contract
+Codecs must be pure, in that the result should depend only on the bytes read from `input`,
+which must be at most `codec_max_encoded_size(T, ::E)`.
+On success, the number of used bytes must be at least 1. You may read bytes beyond the
+number of returned bytes (e.g. a tab-separated field may read the two bytes "a\\t",
+but only consume the first byte).
 
-```julia
-@inline function Inscription.codec_try_decode(input::DecodeInput, ::Type{UInt8}, ::Decimal)
-    value = 0
-    n = 0
-    while n < 3
-        byte = @? peek_byte(input, n + 1)
-        (byte === nothing || !(UInt8('0') ≤ byte ≤ UInt8('9'))) && break
-        value = 10 * value + (byte - UInt8('0'))
-        n += 1
-    end
-    (n == 0 || value > 255) && return Invalid()
-    return (UInt8(value), n)
-end
-```
+## Reading `input`
+Read the input only via [`require_bytes`](@ref), [`peek_byte`](@ref) and
+[`decode_field`](@ref). These functions may return `TooShort` if the requested bytes
+are not available. If these bytes are needed to decode the `T`, return the `TooShort`.
+It may be automatically propagated with [`@?`](@ref), as in `@? peek_byte(input, 1)`.
 
-When only the bytes `"12"` are available, but the input may continue after them,
-`peek_byte(input, 3)` gets the third byte, which may be another digit, or returns
-`TooShort` if it is not available. When the input ends after `"12"`, it returns
-`nothing`, and the result is `12`.
+Calling [`require_bytes`](@ref) gets a view of `input`. Since `require_bytes`,
+`peek_byte` or `decode_field` may request more bytes, this may invalidate existing views.
+The rule is that if a previous call (in the current `codec_try_decode` call)
+requested a byte at position N, future calls requesting any bytes at positions 1:N
+will not validate the view.
+## Errors
+`TooShort` should generally not be manually constructed. Instead, propagate it when
+it's returned from the functions reading `input`.
+
+Return `Invalid{P}` when the data is known to not begin with a valid encoding of `T`.
+`P` is given by [`codec_decode_invalid_type`](@ref). You can also return an `Invalid{Q}`
+with `Q <: P`.
+For example, if a codec has `String <: P` defined via
+`codec_decode_invalid_type(::Type{T}, ::E) = String`, you can return `Invalid("Bad magic byte")`.
+
+`P` defaults to `Nothing`, allowing use of the shortcut `Invalid() === Invalid(nothing)`.
 """
 function codec_try_decode end
 
@@ -706,12 +708,7 @@ Get the first `n` bytes of `input`, as a memory view of length `n`, or
 [`TooShort`](@ref) if the input has fewer bytes. Use with [`@?`](@ref) in
 [`codec_try_decode`](@ref).
 
-When `n` is a constant of at most [`max_encoded_size`](@ref), this can't fail on the
-fast path, and is compiled to no code. The view's length is then a constant, so indexing
-it with constant indices needs no `@inbounds`.
-
-The view may be invalidated by later reads of the input, and this function may invalidate
-earlier views, see [`DecodeInput`](@ref).
+See [`codec_try_decode`](@ref) for details on how to use it.
 """
 @inline function require_bytes(input::MemoryInput{L}, n::Integer) where {L}
     n = byte_count(n)
@@ -766,14 +763,22 @@ const MIN_FILL_STEP = 1 << 16
 """
     peek_byte(input::DecodeInput, i::Integer)::Union{UInt8, Nothing, TooShort}
 
-Get the byte at index `i` of `input`, or `nothing` if the input ends before it. `i` must
-be positive. Use with [`@?`](@ref) in [`codec_try_decode`](@ref).
+Get the byte at index `i` of `input`.
+If `input` ends before position `i`, return `nothing`.
+If byte `i` is not available yet, return a `TooShort`.
 
-If byte `i` is not available yet, return [`TooShort`](@ref), see [`DecodeInput`](@ref).
-So `nothing` always means that the input ends before byte `i`, and not that its bytes are
-not available yet.
+Use with `@?` as in `@? peek_byte(input, 5)`
 
-May invalidate views of the input, see [`DecodeInput`](@ref).
+The latter two cases differ in that on `nothing`, the requested byte is known to be
+after the input end.
+Consider decoding decimal ASCII integers, and seeing the bytes "12" (`0x31 0x32`),
+and you call `peek_byte(input, 3)`:
+* If it returns `nothing`, it means the input ends after "12", so the decoder can
+  emit the number `12`
+* If it returns a `TooShort`, more bytes may follow, and the observed "12" could be
+  the prefix of "1234", in which case the `TooShort` should be returned.
+
+See [`codec_try_decode`](@ref) for details on how to use it.
 """
 @inline function peek_byte(input::MemoryInput{L}, i::Integer) where {L}
     i = Int(i)::Int
@@ -798,24 +803,52 @@ end
 end
 
 """
-    decode_field(input::DecodeInput, ::Type{T}, enc::Encoding)
+    decode_field(
+        input::DecodeInput, ::Type{T}, enc::Encoding
+    )::Union{Invalid, TooShort, Tuple{T, Int, DecodeInput}}
 
-Decode a `T` with the encoding `enc` from the start of `input`. Return
-`(x, n, rest)`, where `x::T` was decoded from `n` bytes, and `rest` is the input after
-them. Else, return [`TooShort`](@ref), or an [`Invalid`](@ref) whose payload is of the
-type [`decode_invalid_type(T, enc)`](@ref decode_invalid_type). Use
-with [`@?`](@ref) in [`codec_try_decode`](@ref), for encodings that contain the
-encodings of other values.
+Attempt to decode a `T` with the encoding `enc` from the start of `input`. Return
+`(x, n, rest)`, where `x::T` was decoded from the first `n` bytes, and `rest` is a new
+`DecodeInput` that represents `input` with the first `n` bytes removed.
 
-When the codec returns that `Invalid`, its own payload type must include that of `T`,
-see [`codec_decode_invalid_type`](@ref). Otherwise, it may return its own `Invalid`
-instead.
+On error, return [`TooShort`](@ref) or [`Invalid`](@ref) as `try_decode(input, T, enc)`.
+Propagate them with [`@?`](@ref).
 
-May invalidate views of the input, see [`DecodeInput`](@ref).
+Do not add methods to this function. It is intended to be used in the implementation
+of [`codec_try_decode`](@ref) for types whose encoding contains the encodings of other
+types. For example, a struct with two fields may encode each of the fields, tab-separated.
 
-When `input` is known to hold at least `max_encoded_size(T, enc)` bytes, the `T` is decoded
-on the fast path, and `rest` is known to hold the number of bytes that remain.
-So the fast path is known when the codec is compiled, for every field in turn.
+Since this function reads `input`, it may invalidate previous views obtained from `input`,
+see [`DecodeInput`](@ref) for details.
+
+# Examples
+A pair of `Char`s, decoded as their concatenated UTF-8 encodings. Since these vary in
+size, the second one is decoded from `rest`, which starts after the first one:
+
+```jldoctest
+using Inscription: DecodeInput, decode_field
+
+struct CharPair
+    a::Char
+    b::Char
+end
+
+# Each `Char` takes at most 4 bytes in UTF-8
+Inscription.codec_max_encoded_size(::Type{CharPair}, ::UTF8) = Val(8)
+
+@inline function Inscription.codec_try_decode(input::DecodeInput, ::Type{CharPair}, ::UTF8)
+    (a, n, rest) = @? decode_field(input, Char, UTF8())
+    (b, m, _) = @? decode_field(rest, Char, UTF8())
+    return (CharPair(a, b), n + m)
+end
+
+pair = decode(collect(codeunits("aø")), CharPair, UTF8())
+(pair.a, pair.b)
+
+# output
+
+('a', 'ø')
+```
 """
 @inline function decode_field(input::MemoryInput{L}, ::Type{T}, enc::Encoding) where {L, T}
     N = max_encoded_size(T, enc)
@@ -878,30 +911,41 @@ end
 """
     codec_try_encode!(output::EncodeOutput, x::T, ::E)::Union{Int, TooShort, Invalid}
 
-Extension point of a hand-written codec for the value type `T` and the concrete encoding
-type `E`, see [`Encoding`](@ref). Never call it directly; call [`try_encode!`](@ref) or
-[`encode!`](@ref).
-It is only needed for encoding: a codec that is only used for decoding need not implement it.
+Attempt to encode `x` into the start of `output`, returning the number of bytes encoded if it succeeded,
+or else `TooShort` or `Invalid` on error.
 
-Encode `x` at the start of `output`, and return the number of bytes written. Return
-an [`Invalid`](@ref) if `x` can't be encoded. Its payload may tell why, and must be of
-the type [`codec_encode_invalid_type(T, E())`](@ref codec_encode_invalid_type), which
-defaults to `Nothing`, the type of `Invalid()`.
+This function should not be called directly. Add a method to this function under a [`Manual`](@ref)
+codec scheme to implement encoding for a codec.
 
-Write `output` only through [`reserve_bytes`](@ref) and [`encode_field`](@ref), and return
-their [`TooShort`](@ref) with [`@?`](@ref). Don't read the bytes of `output`.
+To write to `output`, use [`reserve_bytes`](@ref) or [`encode_field`](@ref). These may return
+`TooShort`, if not enough bytes are available, which then should be returned from this function,
+if these bytes are needed. Avoid returning `TooShort` in other situations. You may use the
+[`@?`](@ref) macro.
 
-An implementation must follow this contract:
-* On success, the returned byte count `n` is positive, and the codec wrote no bytes after
-  the first `n`. They may belong to the caller, e.g. when patching a field into an
-  existing buffer, or be written concurrently by another task.
-* When it returns `TooShort` or `Invalid`, it may have written to any byte of `output`.
-  Since `output` never holds more than `max_encoded_size(T, enc)` bytes, these are at most the first `max_encoded_size(T, enc)` bytes
-  of the caller's memory.
+Return `Invalid` if `x` has no valid encoding. This must be of type `Invalid{Q}`,
+where `Q <: P`, where `P` is [`codec_encode_invalid_type(T, E())`](@ref codec_encode_invalid_type)`.
+Thus, the returned `Invalid` contains a payload of type `Q`, which can be used to signal
+why `x` could not be encoded. The type `P` defaults to `Nothing`, so invalid can be returned
+with `Invalid()`. This payload is what ends up in the `EncodeError` returned to, or thrown to
+the user.
 
-For example, for a 24-bit unsigned integer `struct U24; x::UInt32; end` encoded in 3 bytes:
+On success, the returned byte count `n` must be nonnegative, and the codec must not
+write to any bytes of `output` after the first `n` bytes.
+On failure, this function must write to at most the first `max_encoded_size(T, enc)` bytes
+of `output`. If that is `Unbounded()`, this function may write to any byte of the output.
 
-```julia
+# Examples
+A hypothetical 24-bit unsigned integer `U24`, encoded in 3 bytes:
+
+```jldoctest
+using Inscription: EncodeOutput, reserve_bytes
+
+struct U24
+    x::UInt32
+end
+
+Inscription.codec_max_encoded_size(::Type{U24}, ::BigEndian) = Val(3)
+
 @inline function Inscription.codec_try_encode!(output::EncodeOutput, v::U24, ::BigEndian)
     mem = @? reserve_bytes(output, 3)
     mem[1] = (v.x >> 16) % UInt8
@@ -909,14 +953,18 @@ For example, for a 24-bit unsigned integer `struct U24; x::UInt32; end` encoded 
     mem[3] = v.x % UInt8
     return 3
 end
-```
 
-## Checked rules
-The rules are not checked, with one exception: an `ErrorException` is thrown if the
-returned byte count is not in `1:length(mem)`, also in an `@inbounds` context. This is
-because the byte count is used to consume bytes from writers, so a codec that broke its
-contract in this way would otherwise corrupt memory, or, by returning zero, make loops
-that decode or encode until the end of the data never end.
+mem = zeros(UInt8, 3)
+encode!(mem, U24(0x010203), BigEndian())
+mem
+
+# output
+
+3-element Vector{UInt8}:
+ 0x01
+ 0x02
+ 0x03
+```
 """
 function codec_try_encode! end
 
@@ -926,9 +974,6 @@ function codec_try_encode! end
 Get the first `n` bytes of `output`, as a mutable memory view of length `n`, for the
 codec to write, or [`TooShort`](@ref) if the output has fewer bytes. Use with
 [`@?`](@ref) in [`codec_try_encode!`](@ref).
-
-As for [`require_bytes`](@ref), when `n` is a constant of at most
-[`max_encoded_size`](@ref), this is compiled to no code on the fast path.
 """
 @inline function reserve_bytes(output::EncodeOutput{L}, n::Integer) where {L}
     n = Int(n)::Int
@@ -939,19 +984,50 @@ As for [`require_bytes`](@ref), when `n` is a constant of at most
 end
 
 """
-    encode_field(output::EncodeOutput, x::T, enc::Encoding)
+    encode_field(
+        output::EncodeOutput, x::T, enc::Encoding
+    )::Union{Tuple{Int, EncodeOutput}, TooShort, Invalid}
 
-Encode `x` with the encoding `enc` at the start of `output`. Return `(n, rest)`, where
-`n` is the number of bytes written, and `rest` is the output after them. Else, return
-[`TooShort`](@ref), or an [`Invalid`](@ref) whose payload is of the type
-[`encode_invalid_type(T, enc)`](@ref encode_invalid_type). Use with [`@?`](@ref) in
-[`codec_try_encode!`](@ref), for encodings that contain the encodings of other values.
-As for [`decode_field`](@ref), a codec that returns that `Invalid` must declare its
-payload type.
+Attempt to encode `x` with encoding `enc` to the start of `output`. On success,
+Return `(n, rest)`, where `n` is the number of bytes written, and `rest` is a new
+`EncodeOutput` containing the bytes *after* the written data.
 
-As for [`decode_field`](@ref), when `output` is known to hold at least
-`max_encoded_size(T, enc)` bytes, `x` is encoded on the fast path, and `rest` is known to
-hold the number of bytes that remain.
+On error, return [`TooShort`](@ref), or an [`Invalid`](@ref)
+as `try_encode(output, x, enc)`. Propagate them with [`@?`](@ref).
+
+Do not add methods to this function. It is intended to be used in the implementation
+of [`codec_try_encode!`](@ref) for types whose encoding contains the encodings of other
+types. For example, a struct with two fields may encode each of the fields, tab-separated.
+
+# Examples
+A pair of `Char`s, encoded as their concatenated UTF-8 encodings. Since these vary in
+size, the second one is encoded into `rest`, which starts after the first one:
+
+```jldoctest
+using Inscription: EncodeOutput, encode_field
+
+struct CharPair
+    a::Char
+    b::Char
+end
+
+# Each `Char` takes at most 4 bytes in UTF-8
+Inscription.codec_max_encoded_size(::Type{CharPair}, ::UTF8) = Val(8)
+
+@inline function Inscription.codec_try_encode!(output::EncodeOutput, x::CharPair, ::UTF8)
+    (n, rest) = @? encode_field(output, x.a, UTF8())
+    (m, _) = @? encode_field(rest, x.b, UTF8())
+    return n + m
+end
+
+mem = zeros(UInt8, 8)
+n = encode!(mem, CharPair('a', 'ø'), UTF8())
+String(mem[1:n])
+
+# output
+
+"aø"
+```
 """
 @inline function encode_field(output::EncodeOutput{L}, x::T, enc::Encoding) where {L, T}
     N = max_encoded_size(T, enc)

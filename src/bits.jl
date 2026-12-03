@@ -22,12 +22,19 @@ For easier bit manipulation, you can use the helper function [`as_unsigned`](@re
 to convert `bytes` to an `Unsigned` integer in native byte order.
 
 # Examples
-```julia
+```jldoctest
 primitive type Odd64 64 end
 Inscription.codec_scheme(::Type{Odd64}, ::Endianness) = Inscription.BitsStorable()
 function Inscription.validate_bits(::Type{Odd64}, bytes::NTuple{8, UInt8})
     return isodd(Inscription.as_unsigned(bytes)) ? nothing : Inscription.Invalid()
 end
+
+decode([0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00], Odd64, LittleEndian()) isa Odd64,
+try_decode([0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00], Odd64, LittleEndian())
+
+# output
+
+(true, DecodeError(Inscription.DecodeErrorKinds.InvalidData))
 ```
 """
 function validate_bits end

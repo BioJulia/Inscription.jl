@@ -83,8 +83,8 @@ In these cases, consider getting a buffer, then decoding with `@inbounds`, then 
 
 For example, to read 3 `UInt64` from a reader, you may do:
 
-```julia
-using BufferIO: AbstractBufReader, get_nonempty_buffer, consume
+```jldoctest
+using BufferIO: AbstractBufReader, CursorReader, get_nonempty_buffer, consume
 using Inscription: Inscription, decode, LittleEndian, DecodeError
 using Inscription.DecodeErrorKinds: EndOfInput
 
@@ -104,6 +104,12 @@ function get_three_u64(io::AbstractBufReader)
     consume(io, 24)
     return values
 end
+
+get_three_u64(CursorReader(collect(UInt8, 1:24)))
+
+# output
+
+(0x0807060504030201, 0x100f0e0d0c0b0a09, 0x1817161514131211)
 ```
 
 The above could also be done directly with `try_load(io, NTuple{3, UInt64}, LittleEndian())`,
@@ -123,7 +129,7 @@ encode!(mem, UInt32(123))
 Is shorthand for:
 
 ```julia
-using Inscription: encode!
+using Inscription: encode!, LittleEndian
 
 encode!(mem, UInt32(123), LittleEndian())
 ```
@@ -133,8 +139,7 @@ The full list of functions in these modules is on the [Reference](reference.md) 
 
 
 ### Handling errors
-The `try_*` functoin may return [`DecodeError`](@ref) or [`EncodeError`](@ref) - the same exceptions thrown by the non-`try_*` functions.
-
+The `try_*` functions may return [`DecodeError`](@ref) or [`EncodeError`](@ref) - the same exceptions thrown by the non-`try_*` functions.
 
 These errors currently have two public properties: A `.kind` property, and a `.payload` property.
 The `.kind` is [`DecodeErrorKind`](@ref Inscription.DecodeErrorKinds.DecodeErrorKind) or [`EncodeErrorKind`](@ref Inscription.EncodeErrorKinds.EncodeErrorKind) - enums stating what went wrong.

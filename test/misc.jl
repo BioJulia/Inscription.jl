@@ -361,3 +361,12 @@ end
     count_invalid(io, chars)
     @test_allocs (@allocated count_invalid(io, chars)) == 0
 end
+
+@testset "README example" begin
+    readme = read(joinpath(pkgdir(Inscription), "README.md"), String)
+    code = match(r"```julia\n(.*?)```"s, readme)
+    @test code !== nothing
+    module_ = Module()
+    include_string(module_, code[1], "README.md")
+    @test module_.n_u16s_written == module_.n_u16s_loaded == 11
+end

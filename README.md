@@ -50,7 +50,7 @@ wtr = VecWriter()
 store(wtr, u32)
 
 # Store into a byte array
-n_u16s_written = encode_all!(data, view(u16s, 1:n_u16s_loaded))
+(n_u16s_written, _) = encode_all!(data, view(u16s, 1:n_u16s_loaded))
 ```
 
 ## Comparison to other packages

@@ -38,7 +38,7 @@ include("setup.jl")
             Inscription, :DocTestSetup, :(using Inscription, BufferIO; using MemoryViews: MemoryView);
             recursive = true,
         )
-        doctest(Inscription; manual = false)
+        doctest(Inscription; manual = true)
     end
 
 end # testset Inscription
