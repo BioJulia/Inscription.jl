@@ -21,13 +21,11 @@ julia> max_encoded_size(Char, UTF8())
     return if scheme isa BitsScheme
         bits_encoded_size(T)
     elseif scheme isa Proxy
-        proxy_max_encoded_size(scheme, enc)
+        max_encoded_size(proxy_type(scheme), enc)
     else
         val_size(codec_max_encoded_size(T, enc), T, enc)
     end
 end
-
-@inline proxy_max_encoded_size(::Proxy{P}, enc::Encoding) where {P} = max_encoded_size(P, enc)
 
 # The size in the `Val` returned by `codec_max_encoded_size`. It is checked here, and the
 # check is constant-folded.
@@ -40,26 +38,12 @@ end
 val_size(::NoCodec, ::Type{T}, enc::Encoding) where {T} = throw_no_codec_error(T, enc)
 val_size(x, ::Type{T}, enc::Encoding) where {T} = throw_max_size_error(T, enc, x)
 
-# Whether T has a codec with `enc`. Constant-folded.
-@inline function has_codec(::Type{T}, enc::Encoding)::Bool where {T}
-    scheme = codec_kind(T, enc)
-    return if scheme isa BitsScheme
-        true
-    elseif scheme isa Proxy
-        proxy_has_codec(scheme, enc)
-    else
-        !(codec_max_encoded_size(T, enc) isa NoCodec)
-    end
-end
-
-@inline proxy_has_codec(::Proxy{P}, enc::Encoding) where {P} = has_codec(P, enc)
-
 @noinline function throw_no_codec_error(::Type{T}, enc::Encoding) where {T}
     throw(
         ArgumentError(
             "There is no codec for `$T` with `$enc`. To add one, see `Inscription.codec_scheme` " *
-                "and `Inscription.Encoding`. If you added a method for this type to a function of " *
-                "Inscription, then the function you called doesn't use that method."
+                "and `Inscription.Encoding`. Methods added to the functions of Inscription are only " *
+                "used for types that have a codec."
         )
     )
 end
@@ -87,8 +71,8 @@ Return the value, or return a [`DecodeError`](@ref) if decoding failed.
 `i` must be in `1:length(mem)+1`, or a `LightBoundsError` is thrown. This error check
 can be disabled with `@inbounds`. 
 
-To customize it for your own type, implement a codec, see [`Encoding`](@ref), or add a method
-to it, see [Overloading functions](@ref overloading).
+To support your own type, implement a codec, see [`Encoding`](@ref). To make it faster for
+the type, you may also add a method to it, see [Overloading functions](@ref overloading).
 
 See also: [`decode`](@ref), [`try_load`](@ref), [`try_decode_next`](@ref), [`try_decode_exact`](@ref)
 
@@ -191,9 +175,6 @@ DecodeError{Union{}}(Inscription.DecodeErrorKinds.EndOfInput)
         mem::MemoryView{UInt8}, i::Integer, ::Type{T}, enc::Encoding
     )::Union{Tuple{T, Int}, DecodeError} where {T}
     i = Int(i)::Int
-    # Without a codec, `try_decode_sized` calls the method of this function that the user
-    # added. There is none, or this method wouldn't have been called.
-    has_codec(T, enc) || throw_no_codec_error(T, enc)
     (x, n) = @? try_decode_sized(mem, i, T, enc)
     return (x, i + n)
 end
@@ -316,15 +297,9 @@ end
 # index argument to an `Int`, so the internal functions only handle `Int` indices.
 # Its checks are in `@boundscheck` blocks, so an `@inbounds` in a caller that propagates
 # it, such as `decode`, skips them. The `try_` functions don't propagate it.
-# Without a codec, calls the method of `try_decode_next` that the user added.
 @inline function try_decode_sized(
         mem::MemoryView{UInt8}, i::Int, ::Type{T}, enc::Encoding
     )::Union{Tuple{T, Int}, DecodeError} where {T}
-    if !has_codec(T, enc)
-        check_start_index(mem, i)
-        (x, next) = @? try_decode_next(mem, i, T, enc)
-        return (x::T, next - i)
-    end
     kind = codec_kind(T, enc)
     if !(kind isa BitsScheme)
         @boundscheck check_start_index(mem, i)
@@ -332,11 +307,14 @@ end
         # The suffix is made after its length is checked, since it's cheaper to make when
         # it is known not to be empty. `i` is compared to the length of `mem`, like callers
         # that loop over `mem` do, so the compiler can remove the comparison.
-        if !holds_any(length(imem) - i + 1, T, enc)
+        result = if holds_any(length(imem) - i + 1, T, enc)
+            decode_full(nonempty_suffix(imem, i), T, enc)
+        else
             i > length(imem) && return decode_error(T, enc, EndOfInput)
-            return decode_memory_short(nonempty_suffix(imem, i), T, enc)
+            # Since the input is not empty, the check of a codec that reads one byte is removed
+            call_codec_try_decode(MemoryInput{1}(nonempty_suffix(imem, i), true), T, enc)
         end
-        result = decode_full(nonempty_suffix(imem, i), T, enc)
+        result isa TooShort && return decode_error(T, enc, Truncated)
         result isa Invalid && return decode_error(T, enc, result)
         return result
     end
@@ -350,18 +328,6 @@ end
     return (x, n)
 end
 
-# The slow path of `try_decode_sized`: decode a T from all of `mem`, which is not empty, but
-# not known to hold any encoding of a T.
-@inline function decode_memory_short(
-        mem::ImmutableMemoryView{UInt8}, ::Type{T}, enc::Encoding
-    )::Union{Tuple{T, Int}, DecodeError} where {T}
-    # Since `mem` is not empty, the check of a codec that reads one byte is removed
-    result = call_codec_try_decode(MemoryInput{1}(mem, true), T, enc)
-    result isa TooShort && return decode_error(T, enc, Truncated)
-    result isa Invalid && return decode_error(T, enc, result)
-    return result
-end
-
 # Decode a T from the start of `mem`. If `ends` is false, more bytes may follow `mem`,
 # as when loading from a reader's buffer, and `TooShort` means that the result is not
 # decided yet.
@@ -371,7 +337,11 @@ end
     kind = codec_kind(T, enc)
     if !(kind isa BitsScheme)
         holds_any(length(mem), T, enc) && return decode_full(mem, T, enc)
-        return decode_short(mem, T, enc, ends)
+        # The slow path. It is inlined like the fast path. Outlining it was measured to be
+        # slower: passing `mem` to a non-inlined function makes the caller set up a GC frame
+        # on every call, and the union result is returned through memory, also on the fast
+        # path.
+        return call_codec_try_decode(MemoryInput{0}(mem, ends), T, enc)
     end
     # A bits type is decided by all of its bytes, so it's decoded the same either way
     length(mem) < bits_encoded_size(T) && return TooShort()
@@ -401,16 +371,6 @@ end
     return result
 end
 
-# The slow path: decode with a codec from `mem`, which may be shorter than any encoding.
-# It is inlined like the fast path. Outlining it was measured to be slower: passing `mem`
-# to a non-inlined function makes the caller set up a GC frame on every call, and the
-# union result is returned through memory, also on the fast path.
-@inline function decode_short(
-        mem::ImmutableMemoryView{UInt8}, ::Type{T}, enc::Encoding, ends::Bool
-    )::Union{Tuple{T, Int}, TooShort, Invalid} where {T}
-    return call_codec_try_decode(MemoryInput{0}(mem, ends), T, enc)
-end
-
 """
     try_encode!(mem, [i::Integer,] x::T, enc::Encoding)::Union{Int, EncodeError}
 
@@ -431,8 +391,8 @@ would have covered.
 
 On success, only the bytes of the encoding are written, no extra bytes.
 
-To customize it for your own type, implement a codec, see [`Encoding`](@ref), or add a method
-to it, see [Overloading functions](@ref overloading).
+To support your own type, implement a codec, see [`Encoding`](@ref). To make it faster for
+the type, you may also add a method to it, see [Overloading functions](@ref overloading).
 
 See also: [`encode!`](@ref), [`store`](@ref)
 
@@ -470,10 +430,12 @@ end
         @boundscheck check_start_index(mem, i)
         # As in `try_decode_sized`, make the suffix after its length is checked. If `mem` has
         # no room, the codec must still run, since it may return `Invalid`.
-        if !holds_any(length(mem) - i + 1, T, enc)
-            return encode_memory_short(unsafe_suffix(mem, i), x, enc)
+        result = if holds_any(length(mem) - i + 1, T, enc)
+            encode_full(nonempty_suffix(mem, i), x, enc)
+        else
+            encode_short(unsafe_suffix(mem, i), x, enc)
         end
-        result = encode_full(nonempty_suffix(mem, i), x, enc)
+        result isa TooShort && return encode_error(T, enc, InsufficientSpace)
         result isa Invalid && return encode_error(T, enc, result)
         return result
     end
@@ -484,17 +446,6 @@ end
     end
     unsafe_encode_bits!(mem, i - 1, x, enc)
     return n
-end
-
-# The slow path of `_try_encode!`: encode `x` into `mem`, which is shorter than
-# `max_encoded_size`.
-@inline function encode_memory_short(
-        mem::MutableMemoryView{UInt8}, x::T, enc::Encoding
-    )::Union{Int, EncodeError} where {T}
-    result = encode_short(mem, x, enc)
-    result isa TooShort && return encode_error(T, enc, InsufficientSpace)
-    result isa Invalid && return encode_error(T, enc, result)
-    return result
 end
 
 # Encode `x` at the start of `mem`, the counterpart of `decode_start`
@@ -551,13 +502,8 @@ Base.@propagate_inbounds function encode!(
         mem::MutableMemoryView{UInt8}, i::Integer, x::T, enc::Encoding
     )::Int where {T}
     i = Int(i)::Int
-    # Calls `_try_encode!` directly, so that `@inbounds` reaches its checks. Without a codec,
-    # calls the method of `try_encode!` that the user added.
-    result = if has_codec(T, enc)
-        _try_encode!(mem, i, x, enc)
-    else
-        try_encode!(mem, i, x, enc)::Union{Int, EncodeError}
-    end
+    # Calls `_try_encode!` directly, so that `@inbounds` reaches its checks
+    result = _try_encode!(mem, i, x, enc)
     result isa EncodeError && throw_encode_failure(mem, i, T, enc, result)
     return result
 end

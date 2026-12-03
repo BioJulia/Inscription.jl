@@ -68,7 +68,7 @@ end
     )::Union{Tuple{T, Int}, DecodeError} where {T}
     result = try_load_fast(io, T, enc)
     result === nothing || return result
-    return @noinline try_load_sized_slow(io, T, enc)
+    return @noinline load_slow(io, T, enc)
 end
 
 # The fast path of `try_load_sized`: decode a T from the buffer of `io`, and consume it.
@@ -78,7 +78,6 @@ end
 @inline function try_load_fast(
         io::AbstractBufReader, ::Type{T}, enc::Encoding
     )::Union{Tuple{T, Int}, Nothing} where {T}
-    has_codec(T, enc) || return nothing
     buffer = get_buffer(io)::ImmutableMemoryView{UInt8}
     result = if holds_any(length(buffer), T, enc)
         try_decode_sized(buffer, 1, T, enc)
@@ -96,46 +95,7 @@ end
     return result
 end
 
-# The slow path of `try_load_sized`, when `try_load_fast` returned `nothing`.
-function try_load_sized_slow(
-        io::AbstractBufReader, ::Type{T}, enc::Encoding
-    )::Union{Tuple{T, Int}, DecodeError} where {T}
-    buffer = get_buffer(io)::ImmutableMemoryView{UInt8}
-    result = if holds_any(length(buffer), T, enc)
-        @? try_decode_sized(buffer, 1, T, enc)
-    else
-        if has_codec(T, enc) && !isempty(buffer)
-            # The buffered bytes may already decide that the data is invalid. The error
-            # has the payload of the codec, and the error type of T.
-            start = decode_start(buffer, T, enc, false)
-            start isa Invalid && return decode_error(T, enc, start)
-        end
-        return load_slow(io, T, enc)
-    end
-    (_, n) = result
-    @inbounds consume(io, n)
-    return result
-end
-
-# `try_load_sized`, or, without a codec, `try_load`, which the user may have overloaded.
-# Only called when loading is expected to fail.
-function load_failing(
-        io::AbstractBufReader, ::Type{T}, enc::Encoding
-    )::Union{Tuple{T, Int}, DecodeError} where {T}
-    has_codec(T, enc) && return try_load_sized(io, T, enc)
-    result = try_load(io, T, enc)
-    result isa DecodeError && return result
-    return throw_load_into_error(T, enc)
-end
-
-@noinline function throw_load_into_error(::Type{T}, enc::Encoding) where {T}
-    return error(
-        "The method of `load_into!` for `$T` with `$enc` broke its contract: it loaded no " *
-            "elements, but `try_load` loaded the next element"
-    )
-end
-
-# The slow path of `try_load_sized`
+# The slow path of `try_load_sized`, when `try_load_fast` returned `nothing`
 function load_slow(
         io::AbstractBufReader, ::Type{T}, enc::Encoding
     )::Union{Tuple{T, Int}, DecodeError} where {T}
@@ -187,11 +147,8 @@ ERROR: DecodeError: Truncated input: the input ended partway through an encoded 
 ```
 """
 @inline function load(io::AbstractBufReader, ::Type{T}, enc::Encoding)::T where {T}
-    # Without a codec, `try_load` may have been overloaded, so it must be called
-    if has_codec(T, enc)
-        result = try_load_fast(io, T, enc)
-        result === nothing || return first(result)
-    end
+    result = try_load_fast(io, T, enc)
+    result === nothing || return first(result)
     return @noinline load_slow_or_throw(io, T, enc)
 end
 
@@ -361,8 +318,6 @@ julia> io.vec
     # This is faster, and the code smaller, than implementing `store` with `try_store`.
     # Doing the same for `try_store`, or the load functions, made them slower.
     buffer = get_buffer(io)::MutableMemoryView{UInt8}
-    # Without a codec, `try_store` is the method that the user added
-    has_codec(T, enc) || return @noinline store_slow(io, x, enc)
     max_encoded_size(T, enc) isa Unbounded && return @noinline store_slow(io, x, enc)
     length(buffer) < max_encoded_size(T, enc) && return @noinline store_slow(io, x, enc)
     # Calls `_try_encode!` directly, so that `@inbounds` reaches its checks, see `try_store`

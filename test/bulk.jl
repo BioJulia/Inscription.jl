@@ -112,22 +112,6 @@ end
     end
     @test err isa LightBoundsError
     @test occursin("collection[7:9]", sprint(showerror, err))
-
-    # An impure codec, which fails every other call: the elements it decodes or
-    # encodes when retried are used
-    FLAKY_CALLS[] = 0
-    dst = zeros(Int8, 5)
-    @test decode_every!(MemoryView(dst), MemoryView(UInt8[1, 2, 3, 4, 5]), Flaky()) == 5
-    @test dst == 1:5
-    out = zeros(UInt8, 5)
-    @test encode_every!(MemoryView(out), MemoryView(dst), Flaky()) == 5
-    @test out == 1:5
-    dst = zeros(Int8, 5)
-    @test load_every!(CursorReader(UInt8[1, 2, 3, 4, 5]), MemoryView(dst), Flaky()) == 5
-    @test dst == 1:5
-    io = VecWriter()
-    @test store_every(io, MemoryView(dst), Flaky()) == 5
-    @test io.vec == 1:5
 end
 
 @testset "load_into! / load_all!" begin

@@ -18,6 +18,11 @@ Performance is very important for this codebase.
 
 * Where codegen may improve, keep fast paths inline and extract slow/cold paths into `@noinline` helper functions. Especially check if error throwing code could be outlined.
 * Design APIs that allow for use of `@inbounds` that is statically guaranteed to be correct.
+* A user implementation that breaks its contract, such as a codec, an overloaded function, or a BufferIO reader or writer, is allowed to cause incorrect results or errors.
+  Do not check user implementations, or handle or work around their contract violations, unless the check is exceptionally simple and essentially free at runtime.
+  The exception is undefined behaviour: a contract violation should not be able to cause it. So no `@inbounds` or other unsafe operation may depend on a user implementation being correct, and the values it relies on must be checked.
+  Internal functions are not user implementations: calling them or adding methods to them may error, or cause undefined behaviour.
+* Do not implement features or handle edge cases preemptively, "just in case" someone needs them. Add them once there is a real use case.
 * The code base is formatted by Runic. Run `runic -i .` after changes. If formatting fails, alert the user and do not attempt to install Runic.
 
 ### When committing

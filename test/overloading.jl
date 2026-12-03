@@ -1,10 +1,36 @@
-# Types without a codec, which overload the functions directly
+# Methods added to the functions, as optimizations of a codec
 
 # NUL-terminated strings. `Over{F}` overloads only the functions in the tuple of names `F`.
+# The overloads count their calls in `OVERLOAD_CALLS`.
 struct Over{F}
     s::String
 end
 struct Direct <: Encoding end
+const OVERLOAD_CALLS = Ref(0)
+
+for E in (Direct, LittleEndian)
+    @eval begin
+        Inscription.codec_max_encoded_size(::Type{<:Over}, ::$E) = Unbounded()
+        function Inscription.codec_try_decode(input::DecodeInput, ::Type{T}, ::$E) where {T <: Over}
+            n = 1
+            while last(@? require_bytes(input, n)) != 0x00
+                n += 1
+            end
+            bytes = @? require_bytes(input, n)
+            return (T(String(bytes[1:(n - 1)])), n)
+        end
+        function Inscription.codec_try_encode!(output::EncodeOutput, x::Over, ::$E)
+            '\0' in x.s && return Invalid()
+            n = ncodeunits(x.s)
+            mem = @? reserve_bytes(output, n + 1)
+            for i in 1:n
+                mem[i] = codeunit(x.s, i)
+            end
+            mem[n + 1] = 0x00
+            return n + 1
+        end
+    end
+end
 
 function direct_decode(mem, i)
     i > length(mem) && return DecodeError(EndOfInput)
@@ -139,9 +165,11 @@ const OVERLOADS = Dict(
 function over(names...)
     T = Over{names}
     for name in names
+        method = copy(OVERLOADS[name])
+        method.args[2] = Expr(:block, :(OVERLOAD_CALLS[] += 1), method.args[2])
         for E in (Direct, LittleEndian)
             @eval let T = $T, E = $E
-                $(OVERLOADS[name])
+                $method
             end
         end
     end
@@ -155,18 +183,15 @@ const FORWARDING = [
     over(:decode_next) => ["decode_next"],
     over(:try_decode_exact) => ["try_decode_exact", "try_load_exact", "load_exact"],
     over(:decode_exact) => ["decode_exact"],
-    over(:try_decode_next) => [
-        "try_decode/2", "try_decode/3", "decode", "try_decode_next", "decode_next",
-        "try_decode_exact", "decode_exact", "try_load_exact", "load_exact",
-    ],
-    over(:try_encode!) => ["try_encode!/2", "try_encode!/3", "encode!"],
+    over(:try_decode_next) => ["try_decode_next"],
+    over(:try_encode!) => ["try_encode!/2", "try_encode!/3"],
     over(:encode!) => ["encode!"],
     over(:store) => ["store"],
-    over(:try_load) => ["try_load", "load"],
+    over(:try_load) => ["try_load"],
     over(:try_load_exact) => ["try_load_exact", "load_exact"],
     over(:try_store) => ["try_store", "store"],
     over(:decode_all!) => ["decode_all!", "decode_every!"],
-    over(:encode_all!) => ["encode_all!", "encode_every!"],
+    over(:encode_all!) => ["encode_all!", "encode_every!", "store_into", "store_all", "store_every"],
     over(:load_into!) => ["load_into!", "load_all!", "load_every!"],
     over(:store_into) => ["store_into", "store_all", "store_every"],
 ]
@@ -200,12 +225,12 @@ function entry_points(::Type{T}, e) where {T}
         "load" => () -> load(CursorReader(TWO), T, e) == x,
         "try_load_exact" => () -> try_load_exact(CursorReader(TWO), 6, T, e) == x,
         "load_exact" => () -> load_exact(CursorReader(TWO), 6, T, e) == x,
-        "load_into!" => () -> (d = dst(); load_into!(CursorReader(TWO), d, e) == (1, 6) && d[1] == x),
+        "load_into!" => () -> (d = dst(); (k, n) = load_into!(CursorReader(TWO), d, e); k ≥ 1 && n == 6k && d[1:k] == xs[1:k]),
         "load_all!" => () -> (d = dst(); load_all!(CursorReader(TWO), d, e) == (2, 12) && d == xs),
         "load_every!" => () -> (d = dst(); load_every!(CursorReader(TWO), d, e) == 12 && d == xs),
         "try_store" => () -> (io = VecWriter(); try_store(io, x, e) == 6 && io.vec == ONE),
         "store" => () -> (io = VecWriter(); store(io, x, e) == 6 && io.vec == ONE),
-        "store_into" => () -> (io = VecWriter(); store_into(io, xs, e) == (1, 6) && io.vec == ONE),
+        "store_into" => () -> (io = VecWriter(); (k, n) = store_into(io, xs, e); k ≥ 1 && n == 6k && io.vec == TWO[1:n]),
         "store_all" => () -> (io = VecWriter(); store_all(io, xs, e) == (2, 12) && io.vec == TWO),
         "store_every" => () -> (io = VecWriter(); store_every(io, xs, e) == 12 && io.vec == TWO),
     )
@@ -214,27 +239,21 @@ end
 @testset "Overloading: forwarding" begin
     for e in (Direct(), LittleEndian()), (T, names) in [FORWARDING; NO_OVERLOADS => String[]]
         for (name, f) in entry_points(T, e)
-            if name in names
-                @test f()
-            else
-                msg = try
-                    f()
-                    ""
-                catch err
-                    err isa ArgumentError ? sprint(showerror, err) : rethrow()
-                end
-                @test occursin("There is no codec for", msg)
-            end
+            OVERLOAD_CALLS[] = 0
+            @test f()
+            name in names && @test OVERLOAD_CALLS[] > 0
         end
     end
     # The convenience modules forward to the methods
     T = Over{(:try_load,)}
-    @test Little.load(CursorReader(TWO), T) == T("hello")
+    OVERLOAD_CALLS[] = 0
+    @test Little.try_load(CursorReader(TWO), T) == T("hello")
+    @test OVERLOAD_CALLS[] == 1
 end
 
 # Not in the testset, where methods can't be called in the world they are defined in
 over(:load_into!, :try_load)
-over(:decode_all!, :try_decode_next)
+over(:decode_all!, :try_decode)
 over(:encode_all!, :try_encode!)
 over(:store_into, :try_store)
 
@@ -248,7 +267,7 @@ over(:store_into, :try_store)
         @test read(io) == bytes[7:end] # nothing of the failing element is consumed
     end
     @test_error DecodeError(Truncated) load(CursorReader(UInt8['a']), T, e)
-    T = Over{(:decode_all!, :try_decode_next)}
+    T = Over{(:decode_all!, :try_decode)}
     @test_error DecodeError(Truncated) decode_every!(Vector{T}(undef, 2), b"hello\0wor" |> collect, e)
     T = Over{(:encode_all!, :try_encode!)}
     @test_throws LightBoundsError encode_every!(zeros(UInt8, 8), hello_world(T), e)
@@ -257,41 +276,6 @@ over(:store_into, :try_store)
     io = VecWriter()
     @test_error EncodeError(InvalidValue) store_every(io, [T("a"), T("b\0")], e)
     @test io.vec == b"a\0"
-    # Without the function that reports the error, the error is that there is no codec
-    T = Over{(:load_into!,)}
-    @test_throws ArgumentError load_every!(CursorReader(collect(b"hello\0wor")), Vector{T}(undef, 2), e)
-    T = Over{(:encode_all!,)}
-    @test_throws ArgumentError encode_every!(zeros(UInt8, 8), hello_world(T), e)
-end
-
-const FOUR = over(:try_decode_next, :try_encode!, :try_load, :try_store)
-
-@testset "Overloading: the four basic functions" begin
-    (e, T) = (Direct(), FOUR)
-    for (name, f) in entry_points(T, e)
-        if occursin(r"_all|_every|_into", name)
-            @test_throws ArgumentError f()
-        else
-            @test f()
-        end
-    end
-    mem = collect(b"hello")
-    @test is_err(try_decode(mem, T, e), Truncated)
-    @test is_err(try_decode(mem, 6, T, e), EndOfInput)
-    @test_error DecodeError(Truncated) decode(mem, T, e)
-    @test_error DecodeError(EndOfInput) decode_next(mem, 6, T, e)
-    @test is_err(try_decode_exact(TWO, T, e), TrailingData)
-    @test_error DecodeError(TrailingData) decode_exact(TWO, T, e)
-    for f in (try_decode, decode, decode_next, try_decode_exact, decode_exact), i in (0, 7)
-        @test_throws LightBoundsError f(mem, i, T, e)
-    end
-    @test is_err(try_load_exact(CursorReader(TWO), 5, T, e), Truncated)
-    @test is_err(try_load_exact(CursorReader(TWO), 12, T, e), TrailingData)
-    @test_throws LightBoundsError encode!(zeros(UInt8, 5), T("hello"), e)
-    @test_error EncodeError(InvalidValue) encode!(zeros(UInt8, 5), T("a\0"), e)
-    io = VecWriter()
-    @test_error EncodeError(InvalidValue) store(io, T("a\0"), e)
-    @test isempty(io.vec)
 end
 
 # Methods that return the counts in `BAD_COUNTS`
@@ -303,11 +287,8 @@ Inscription.decode_all!(::MutableMemoryView{Over{()}}, ::MemoryView{UInt8}, ::Ba
 Inscription.encode_all!(::MutableMemoryView{UInt8}, ::MemoryView{Over{()}}, ::BadCounts) = BAD_COUNTS[]
 # With a codec, `store_into` uses `encode_all!`
 Inscription.codec_max_encoded_size(::Type{Over{()}}, ::BadCounts) = Val(4)
-# `load_into!` loads nothing, but `try_load` does
-struct LoadsAnyway <: Encoding end
-Inscription.load_into!(::AbstractBufReader, ::MutableMemoryView{Over{()}}, ::LoadsAnyway) = (0, 0)
-Inscription.try_load(::AbstractBufReader, ::Type{Over{()}}, ::LoadsAnyway) = Over{()}("")
 
+# Only the counts that memory safety depends on are checked
 @testset "Overloading: counts are checked" begin
     e = BadCounts()
     xs = hello_world(Over{()})
@@ -317,19 +298,14 @@ Inscription.try_load(::AbstractBufReader, ::Type{Over{()}}, ::LoadsAnyway) = Ove
         @test_throws ErrorException load_every!(CursorReader(TWO), copy(xs), e)
         @test_throws ErrorException store_all(VecWriter(), xs, e)
         @test_throws ErrorException store_every(VecWriter(), xs, e)
-        @test_throws ErrorException decode_every!(copy(xs), TWO, e)
-        @test_throws ErrorException encode_every!(zeros(UInt8, 12), xs, e)
     end
     for n in (-1, 13, typemin(Int), typemax(Int))
         BAD_COUNTS[] = (1, n)
-        @test_throws ErrorException decode_every!(copy(xs), TWO, e)
-        @test_throws ErrorException encode_every!(zeros(UInt8, 12), xs, e)
         writer = BoundedWriter(UInt8[], 12)
         @test_throws ErrorException invoke(
             store_into, Tuple{AbstractBufWriter, MemoryView{T}, Encoding} where {T}, writer, MemoryView(xs), e
         )
     end
-    @test_throws ErrorException load_every!(CursorReader(TWO), copy(xs), LoadsAnyway())
 end
 
 # With a codec, an overload is an optimization, which the other functions use

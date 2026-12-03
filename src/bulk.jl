@@ -94,27 +94,10 @@ ERROR: DecodeError: Truncated input: the input ended partway through an encoded 
 function decode_every!(
         dst::MutableMemoryView{T}, src::MemoryView{UInt8}, enc::Encoding
     )::Int where {T}
-    src = ImmutableMemoryView(src)
-    n_elements = 0
-    n_bytes = 0
-    while true
-        rest_dst = @inbounds dst[(n_elements + 1):end]
-        rest_src = unsafe_suffix(src, n_bytes + 1)
-        (k, n) = decode_all!(rest_dst, rest_src, enc)::Tuple{Int, Int}
-        n_elements += check_count(decode_all!, k, length(rest_dst))
-        n_bytes += check_count(decode_all!, n, length(rest_src))
-        n_elements == length(dst) && return n_bytes
-        # `decode_all!` stops before `dst` is full only if the next element fails
-        # to decode, so this throws its error. If it decodes the element anyway, e.g.
-        # because the codec is not pure, use the element.
-        result = try_decode_next(src, n_bytes + 1, T, enc)
-        result isa DecodeError && throw_decode_error(result)
-        (x, next) = result
-        n_elements += 1
-        @inbounds dst[n_elements] = x
-        n_bytes += check_count(try_decode_next, next - 1 - n_bytes, length(src) - n_bytes)
-    end
-    return
+    (n_elements, n_bytes) = decode_all!(dst, src, enc)::Tuple{Int, Int}
+    n_elements == length(dst) && return n_bytes
+    # `decode_all!` stops before `dst` is full only if the next element fails to decode
+    return throw_decode_error(try_decode(src, n_bytes + 1, T, enc)::DecodeError)
 end
 
 # Decode elements of src into dst. If `complete` is false, src is not the complete input,
@@ -270,24 +253,11 @@ ERROR: LightBoundsErrors.LightBoundsError: out-of-bounds indexing: `collection[4
 function encode_every!(
         dst::MutableMemoryView{UInt8}, src::MemoryView{T}, enc::Encoding
     )::Int where {T}
-    n_elements = 0
-    n_bytes = 0
-    while true
-        rest_dst = unsafe_suffix(dst, n_bytes + 1)
-        rest_src = unsafe_suffix(src, n_elements + 1)
-        (k, n) = encode_all!(rest_dst, rest_src, enc)::Tuple{Int, Int}
-        n_elements += check_count(encode_all!, k, length(rest_src))
-        n_bytes += check_count(encode_all!, n, length(rest_dst))
-        n_elements == length(src) && return n_bytes
-        # `encode_all!` stops before `src` is exhausted only if the next element can't be
-        # encoded, so this throws its error. If it encodes the element anyway, e.g.
-        # because the codec is not pure, continue after it.
-        n_elements += 1
-        result = try_encode!(dst, n_bytes + 1, (@inbounds src[n_elements]), enc)
-        result isa EncodeError && throw_encode_failure(dst, n_bytes + 1, T, enc, result)
-        n_bytes += check_count(try_encode!, result, length(dst) - n_bytes)
-    end
-    return
+    (n_elements, n_bytes) = encode_all!(dst, src, enc)::Tuple{Int, Int}
+    n_elements == length(src) && return n_bytes
+    # `encode_all!` stops before `src` is exhausted only if the next element can't be encoded
+    err = try_encode!(dst, n_bytes + 1, src[n_elements + 1], enc)::EncodeError
+    return throw_encode_failure(dst, n_bytes + 1, T, enc, err)
 end
 
 # Encode the first n elements of src into dst. T must be a bits type with dense bits.
@@ -445,24 +415,10 @@ ERROR: DecodeError: Truncated input: the input ended partway through an encoded 
 ```
 """
 function load_every!(io::AbstractBufReader, dst::MutableMemoryView{T}, enc::Encoding)::Int where {T}
-    n_total = 0
-    while !isempty(dst)
-        (n_elements, n_bytes) = load_into!(io, dst, enc)::Tuple{Int, Int}
-        check_count(load_into!, n_elements, length(dst))
-        if iszero(n_elements)
-            # `load_into!` loads nothing only if the next element fails to load, so
-            # this gets the error. If it loads an element anyway, e.g. because the codec
-            # is not pure, use the element.
-            result = load_failing(io, T, enc)
-            result isa DecodeError && throw_decode_error(result)
-            (x, n_bytes) = result
-            @inbounds dst[1] = x
-            n_elements = 1
-        end
-        n_total += n_bytes
-        dst = @inbounds dst[(n_elements + 1):end]
-    end
-    return n_total
+    (n_elements, n_bytes) = load_all!(io, dst, enc)::Tuple{Int, Int}
+    n_elements == length(dst) && return n_bytes
+    # `load_all!` stops before `dst` is full only if the next element fails to load
+    return throw_decode_error(try_load(io, T, enc)::DecodeError)
 end
 
 """
@@ -596,21 +552,8 @@ julia> String(io.vec)
 ```
 """
 function store_every(io::AbstractBufWriter, src::MemoryView{T}, enc::Encoding)::Int where {T}
-    n_total = 0
-    while !isempty(src)
-        (n_elements, n_bytes) = store_into(io, src, enc)::Tuple{Int, Int}
-        check_count(store_into, n_elements, length(src))
-        if iszero(n_elements)
-            # `store_into` stores nothing only if the first element can't be
-            # encoded, so `try_store` returns the error. If it stores the element anyway,
-            # e.g. because the codec is not pure, use the element.
-            result = try_store(io, (@inbounds src[1]), enc)
-            result isa EncodeError && throw_encode_error(result)
-            n_bytes = result
-            n_elements = 1
-        end
-        n_total += n_bytes
-        src = @inbounds src[(n_elements + 1):end]
-    end
-    return n_total
+    (n_elements, n_bytes) = store_all(io, src, enc)::Tuple{Int, Int}
+    n_elements == length(src) && return n_bytes
+    # `store_all` stops before `src` is exhausted only if the next element can't be stored
+    return throw_encode_error(try_store(io, src[n_elements + 1], enc)::EncodeError)
 end

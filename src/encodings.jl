@@ -172,11 +172,9 @@ struct MemoryInput{L} <: DecodeInput
     mem::ImmutableMemoryView{UInt8}
     # Whether the input ends at the end of `mem`. If not, more bytes may follow `mem`.
     ends::Bool
-    # Internal. The caller must ensure that `length(mem) ≥ L`.
-    function MemoryInput{L}(mem::ImmutableMemoryView{UInt8}, ends::Bool) where {L}
-        L isa Int && L ≥ 0 || error("L must be a non-negative Int")
-        return new{L}(mem, ends)
-    end
+    # Internal. The caller must ensure that `L` is a non-negative `Int`, and that
+    # `length(mem) ≥ L`.
+    MemoryInput{L}(mem::ImmutableMemoryView{UInt8}, ends::Bool) where {L} = new{L}(mem, ends)
 end
 
 # The bytes after the first `offset` bytes of the buffer of `io`, which is filled as needed.
@@ -210,9 +208,7 @@ struct EncodeOutput{L}
     # Outputs after fields, made by `encode_field`, start after the start of that output.
     # `TooShort` counts from there.
     offset::Int
-    # Internal. The caller must ensure that `length(mem) ≥ L`.
-    function EncodeOutput{L}(mem::MutableMemoryView{UInt8}, offset::Int = 0) where {L}
-        L isa Int && L ≥ 0 || error("L must be a non-negative Int")
-        return new{L}(mem, offset)
-    end
+    # Internal. The caller must ensure that `L` is a non-negative `Int`, and that
+    # `length(mem) ≥ L`.
+    EncodeOutput{L}(mem::MutableMemoryView{UInt8}, offset::Int = 0) where {L} = new{L}(mem, offset)
 end

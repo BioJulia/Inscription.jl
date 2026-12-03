@@ -161,24 +161,6 @@ end
     return 1
 end
 
-# An impure codec, which fails every other call. Bulk functions that throw must retry the
-# element that failed, and use it if the retry succeeds.
-struct Flaky <: Encoding end
-const FLAKY_CALLS = Ref(0)
-flaky_fails() = isodd(FLAKY_CALLS[] += 1)
-Inscription.codec_max_encoded_size(::Type{Int8}, ::Flaky) = Val(1)
-function Inscription.codec_try_decode(input::DecodeInput, ::Type{Int8}, ::Flaky)
-    b = @? require_bytes(input, 1)
-    flaky_fails() && return Invalid()
-    return (b[1] % Int8, 1)
-end
-function Inscription.codec_try_encode!(output::EncodeOutput, x::Int8, ::Flaky)
-    mem = @? reserve_bytes(output, 1)
-    flaky_fails() && return Invalid()
-    mem[1] = x % UInt8
-    return 1
-end
-
 # A codec that breaks its contract, by returning byte counts out of range
 struct Liar <: Encoding end
 Inscription.codec_max_encoded_size(::Type{<:Union{Int8, Int16, Int64, UInt8, UInt16}}, ::Liar) = Val(2)

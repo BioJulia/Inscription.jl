@@ -223,6 +223,8 @@ function try_from_proxy end
 
 const BitsScheme = Union{BitsLoadable, BitsStorable}
 
+proxy_type(::Proxy{P}) where {P} = P
+
 scheme_name(scheme::CodecScheme) = nameof(typeof(scheme))
 
 # The codec scheme of T with `enc`, after checking that it can be used. Throw an
@@ -283,14 +285,6 @@ end
     p isa Invalid && return as_encode_invalid(p, try_to_proxy, T, enc)
     (n, _) = @? widen_encode_invalid(encode_field(output, p, enc), codec_try_encode!, T, enc)
     return n
-end
-
-@inline function proxy_decode_invalid_type(::Type{T}, ::Proxy{P}, enc::Encoding)::Type where {T, P}
-    return Union{codec_decode_invalid_type(T, enc)::Type, decode_invalid_type(P, enc)}
-end
-
-@inline function proxy_encode_invalid_type(::Type{T}, ::Proxy{P}, enc::Encoding)::Type where {T, P}
-    return Union{codec_encode_invalid_type(T, enc)::Type, encode_invalid_type(P, enc)}
 end
 
 """
@@ -382,7 +376,7 @@ Nothing
     elseif scheme isa BitsStorable
         bits_decode_invalid_type(T, enc)
     elseif scheme isa Proxy
-        proxy_decode_invalid_type(T, scheme, enc)
+        Union{codec_decode_invalid_type(T, enc)::Type, decode_invalid_type(proxy_type(scheme), enc)}
     else
         codec_decode_invalid_type(T, enc)::Type
     end
@@ -410,7 +404,7 @@ from the codec scheme of `T`, and from [`codec_encode_invalid_type`](@ref):
     return if scheme isa BitsScheme
         Union{}
     elseif scheme isa Proxy
-        proxy_encode_invalid_type(T, scheme, enc)
+        Union{codec_encode_invalid_type(T, enc)::Type, encode_invalid_type(proxy_type(scheme), enc)}
     else
         codec_encode_invalid_type(T, enc)::Type
     end

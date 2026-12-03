@@ -102,39 +102,31 @@ But it isn't always the fastest option. For example, a codec reads a string that
 [`Inscription.peek_byte`](@ref), one byte at a time, where e.g. `BufferIO.buffer_until` is much faster for long strings.
 
 In such cases, you may add methods for your type to the functions below, implemented directly with BufferIO and MemoryViews.
-There are two cases:
-
-* **The type has a codec.** Then the method is an optimization, and must behave exactly like the function would without it.
-  The other functions may or may not use the method.
-* **The type has no codec.** Then only the function itself, and the functions that the table below says use it, work for the type.
-  Adding methods to `try_decode_next`, `try_encode!`, `try_load` and `try_store` is enough for all functions that aren't bulk functions.
-  The others throw an `ArgumentError`. Values of the type can't be nested in tuples, proxies or the codecs of other types.
+The type must still have a codec. The method is an optimization, and must behave exactly like the function would without it.
+The other functions may or may not use the method.
 
 ### Which functions use which
-| Method added to     | Also used by                         | Function that reports errors |
-|:------------------- |:------------------------------------ |:---------------------------- |
-| `try_decode`        | `try_decode` without an index        |                              |
-| `try_decode_next`   | Without a codec: `try_decode`, `decode`, `decode_next`, `try_decode_exact`, `decode_exact`, `try_load_exact`, `load_exact` | |
-| `try_decode_exact`  | `try_decode_exact` without an index, `try_load_exact`, `load_exact` | |
-| `decode`            | `decode` without an index            |                              |
-| `decode_next`       |                                      |                              |
-| `decode_exact`      | `decode_exact` without an index      |                              |
-| `try_encode!`       | `try_encode!` without an index. Without a codec: `encode!` | |
-| `encode!`           | `encode!` without an index           |                              |
-| `try_load`          | `load`                               |                              |
-| `try_load_exact`    | `load_exact`                         |                              |
-| `try_store`         | Without a codec: `store`             |                              |
-| `store`             |                                      |                              |
-| `decode_all!`       | `decode_every!`                      | `try_decode_next`            |
-| `encode_all!`       | `encode_every!`, and `store_into` of types with a codec | `try_encode!` |
-| `load_into!`        | `load_all!`, `load_every!`           | `try_load`                   |
-| `store_into`        | `store_all`, `store_every`           | `try_store`                  |
+| Method added to     | Also used by                                                        |
+|:------------------- |:------------------------------------------------------------------- |
+| `try_decode`        | `try_decode` without an index, `decode_every!`                      |
+| `try_decode_next`   |                                                                     |
+| `try_decode_exact`  | `try_decode_exact` without an index, `try_load_exact`, `load_exact` |
+| `decode`            | `decode` without an index                                           |
+| `decode_next`       |                                                                     |
+| `decode_exact`      | `decode_exact` without an index                                     |
+| `try_encode!`       | `try_encode!` without an index, `encode_every!`                     |
+| `encode!`           | `encode!` without an index                                          |
+| `try_load`          | `load`, `load_every!`                                               |
+| `try_load_exact`    | `load_exact`                                                        |
+| `try_store`         | `store`, `store_every`                                              |
+| `store`             |                                                                     |
+| `decode_all!`       | `decode_every!`                                                     |
+| `encode_all!`       | `encode_every!`, `store_into`                                       |
+| `load_into!`        | `load_all!`, `load_every!`                                          |
+| `store_into`        | `store_all`, `store_every`                                          |
 
-The functions that end in `_every` call the function in the last column to get the error of the element that failed.
-Without a codec, also add a method to that, or they throw an `ArgumentError` instead of the error.
 Functions with arguments that are converted, such as a `Vector{UInt8}`, and the functions in the modules
 `Inscription.Little` and `Inscription.Big`, use the method of the function of the same name.
-With a codec, `decode`, `encode!` and `store` do not use the methods of the `try_` functions.
 
 ### Signatures
 To avoid method ambiguities and methods that are not called for some arguments:
@@ -145,14 +137,27 @@ To avoid method ambiguities and methods that are not called for some arguments:
 * Let the type of IOs be `AbstractBufReader` or `AbstractBufWriter`.
 * Define the methods for a concrete type and a concrete encoding, at least one of which is defined in your package.
 
-For example, for strings that are terminated by a zero byte:
+For example, for strings that are terminated by a zero byte, the codec reads one byte at a time,
+and the method of `try_load` finds the terminator with `buffer_until`:
 
 ```jldoctest
 using Inscription, BufferIO
+using Inscription: DecodeInput, require_bytes, Unbounded
 using Inscription.DecodeErrorKinds: EndOfInput, Truncated
 
 struct CStr
     s::String
+end
+
+Inscription.codec_max_encoded_size(::Type{CStr}, ::LittleEndian) = Unbounded()
+
+function Inscription.codec_try_decode(input::DecodeInput, ::Type{CStr}, ::LittleEndian)
+    n = 1
+    while last(@? require_bytes(input, n)) != 0x00
+        n += 1
+    end
+    bytes = @? require_bytes(input, n)
+    return (CStr(String(bytes[1:(n - 1)])), n)
 end
 
 function Inscription.try_load(io::AbstractBufReader, ::Type{CStr}, ::LittleEndian)
@@ -174,17 +179,13 @@ reader = CursorReader(b"abc\0de\0")
 (CStr("abc"), CStr("de"))
 ```
 
-This is enough for `try_load` and `load` to work.
-
 ### What the methods must do
 * Return what the docstring of the function says, also in the case of errors.
 * Load and store every element all-or-nothing: an element that fails consumes nothing from the IO.
-  `load_every!` and the like call another function to get the error of that element, so if part of it was
-  consumed, they may continue in the middle of the data.
 * `load_into!`, `store_into`, `decode_all!` and `encode_all!` must return zero elements only if the destination or source array is empty,
   the IO is at EOF, or the next element fails. Otherwise, the functions that use them stop early.
-* Return the number of elements, and of bytes, that were actually processed. The element counts, and the byte counts where memory safety depends on them, are
-  checked, and an `ErrorException` is thrown if they are out of range, but values in range are trusted.
+* Return the number of elements, and of bytes, that were actually processed. The counts that memory safety depends on are
+  checked, but other than that, they are trusted.
 
 ## Visual guide
 ![Guide to implementing a codec](assets/types.svg)
