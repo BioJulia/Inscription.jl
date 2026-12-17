@@ -8,29 +8,21 @@
 %% where pptr.json contains: {"executablePath":"/usr/bin/chromium","args":["--no-sandbox"]}
 
 flowchart TD
-VarSize[Can be any size, like String?]
-PD[Contains padding on any platform? See below]
-SPR[Struct or primitive type?]
-ABP[All bitpatterns valid?]
-DBL[Declare BitsLoadable]
-IBS[Implement BitsStorable]
-CONV[Can be easily converted to/from a type with existing codec?]
-MNL[Implement Manual]
-PXY[Declare Proxy]
-RBL[All fields recursively BitsLoadable?]
-RBS[All fields recursively BitsStorable?]
-
-VarSize --> |Yes| CONV
-VarSize --> |No| PD
-PD --> |Yes| CONV
-PD --> |No| SPR
-CONV --> |Yes| PXY
-CONV --> |No| MNL
-SPR --> |Struct| RBL
-RBL --> |Yes| DBL
-RBL --> |No| RBS
-RBS --> |Yes| IBS
-RBS --> |No| CONV
-SPR --> |Primitive| ABP
-ABP --> |Yes| DBL
-ABP --> |No| IBS
+    A{"Endianness encoding matches<br/>the in-memory layout up to byte order?"}
+    B{"Nonempty isbits type<br/>without padding on any platform?"}
+    C{"All fields recursively use<br/>RawBits or ValidatedBits?"}
+    D{"Every bit pattern valid for the<br/>whole type, including constructor<br/>invariants, and all fields RawBits?"}
+    E{"Can validate native bytes<br/>before constructing the value?"}
+    F{"Can convert via an existing codec?"}
+    A -->|Yes| B
+    B -->|Yes| C
+    C -->|Yes| D
+    D -->|Yes| R[RawBits]
+    D -->|No| E
+    E -->|Yes| V[ValidatedBits + validate_bits]
+    A -->|No| F
+    B -->|No| F
+    C -->|No| F
+    E -->|No| F
+    F -->|Yes| P[Proxy]
+    F -->|No| M[Manual codec]
