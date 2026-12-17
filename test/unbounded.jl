@@ -118,7 +118,6 @@ readers_of(bytes) = (
     for T in (NulTerminated, Entry, EntryTuple, Node, Tuple{Tuple{UInt8, Node}, UInt8})
         @test (@inferred max_encoded_size(T, LittleEndian())) === Unbounded()
     end
-    @test Little.max_encoded_size(Entry) === Unbounded()
     @test (@inferred max_encoded_size(Tuple{UInt8, UInt32}, LittleEndian())) === 5
 end
 

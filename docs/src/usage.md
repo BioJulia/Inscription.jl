@@ -115,29 +115,6 @@ get_three_u64(CursorReader(collect(UInt8, 1:24)))
 The above could also be done directly with `try_load(io, NTuple{3, UInt64}, LittleEndian())`,
 so the example above is only for demonstration purposes.
 
-## Endian convenience namespaces
-The most common format for reading and writing values are the native binary representation. In Inscription, these are the encodings `LittleEndian()` and `BigEndian()`. When working with e.g. exclusively little-endian data, it's annoying to have to pass `LittleEndian()` as the `Encoding` to all functions.
-
-Inscription provides the modules `Inscription.Little` and `Inscription.Big`, which export convenience functions that automatically forward `LittleEndian()` and `BigEndian()`, such that e.g.:
-
-```julia
-using Inscription.Little: encode!
-
-encode!(mem, UInt32(123))
-```
-
-Is shorthand for:
-
-```julia
-using Inscription: encode!, LittleEndian
-
-encode!(mem, UInt32(123), LittleEndian())
-```
-
-In all examples below, I will use the more verbose `encode!(mem, UInt32(123), LittleEndian())` for clarity.
-The full list of functions in these modules is on the [Reference](reference.md) page.
-
-
 ### Handling errors
 The `try_*` functions may return [`DecodeError`](@ref) or [`EncodeError`](@ref) - the same exceptions thrown by the non-`try_*` functions.
 

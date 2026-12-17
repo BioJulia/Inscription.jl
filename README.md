@@ -31,26 +31,28 @@ Explicit **non**-goals of this package are:
 
 ## Example
 ```julia
-# Explicitly opt-into little endian encodings/decodings
-using BufferIO, Inscription.Little
+using BufferIO, Inscription
+
+# Encodings are always explicit. Define a short name for the one you use.
+const LE = LittleEndian()
 
 data = UInt8.('a':'z')
 u16s = zeros(UInt16, 50)
 
 # Load from an AbstractBufReader:
 rdr = CursorReader(data)
-u32 = load(rdr, UInt32) # one value
-(n_u16s_loaded, _) = load_all!(rdr, u16s) # many values
+u32 = load(rdr, UInt32, LE) # one value
+(n_u16s_loaded, _) = load_all!(rdr, u16s, LE) # many values
 
 # Or, load from an array
-u32 = decode(data, UInt32)
+u32 = decode(data, UInt32, LE)
 
 # Store into a writer
 wtr = VecWriter()
-store(wtr, u32)
+store(wtr, u32, LE)
 
 # Store into a byte array
-(n_u16s_written, _) = encode_all!(data, view(u16s, 1:n_u16s_loaded))
+(n_u16s_written, _) = encode_all!(data, view(u16s, 1:n_u16s_loaded), LE)
 ```
 
 ## Comparison to other packages

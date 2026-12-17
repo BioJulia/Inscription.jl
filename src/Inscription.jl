@@ -55,9 +55,7 @@ export Encoding,
     store_all,
     store_every
 
-public Little,
-    Big,
-    CodecScheme,
+public CodecScheme,
     BitsLoadable,
     BitsStorable,
     Manual,
@@ -96,6 +94,5 @@ include("tuples.jl")
 include("io.jl")
 include("bulk.jl")
 include("memory.jl")
-include("convenience.jl")
 
 end # module Inscription

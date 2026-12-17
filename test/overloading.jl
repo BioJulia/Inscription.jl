@@ -244,11 +244,6 @@ end
             name in names && @test OVERLOAD_CALLS[] > 0
         end
     end
-    # The convenience modules forward to the methods
-    T = Over{(:try_load,)}
-    OVERLOAD_CALLS[] = 0
-    @test Little.try_load(CursorReader(TWO), T) == T("hello")
-    @test OVERLOAD_CALLS[] == 1
 end
 
 # Not in the testset, where methods can't be called in the world they are defined in

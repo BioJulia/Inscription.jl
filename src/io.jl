@@ -54,8 +54,6 @@ The `DecodeErrorKind` in the thrown error is given by this table
 | EOF with no bytes left                        | `DecodeError(EndOfInput)`           |
 | EOF partway through an encoding               | `DecodeError(Truncated)`            |
 | Invalid encoding                              | `DecodeError(InvalidData)`, with the payload of the codec's `Invalid` |
-
-
 """
 @inline function try_load(io::AbstractBufReader, ::Type{T}, enc::Encoding)::Union{T, DecodeError} where {T}
     (x, _) = @? try_load_sized(io, T, enc)

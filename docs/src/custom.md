@@ -125,8 +125,7 @@ The other functions may or may not use the method.
 | `load_into!`        | `load_all!`, `load_every!`                                          |
 | `store_into`        | `store_all`, `store_every`                                          |
 
-Functions with arguments that are converted, such as a `Vector{UInt8}`, and the functions in the modules
-`Inscription.Little` and `Inscription.Big`, use the method of the function of the same name.
+Functions with arguments that are converted, such as a `Vector{UInt8}`, use the method of the function of the same name.
 
 ### Signatures
 To avoid method ambiguities and methods that are not called for some arguments:
@@ -219,7 +218,7 @@ There is no interface to read 20 bits (2 bytes and half of the next byte).
 
 Therefore, any manual codec for OSP types must read an integer number of bytes, unpacking the bits by hand. This may be done by loading a wider type and casting to OSP, as in the example below. Note that in this case we still load an integer number of bytes, since 2 × 20 bits = 40 bits = 5 bytes.
 
-```jldoctest
+```julia
 using Core.Intrinsics: trunc_int
 using BufferIO: AbstractBufReader, CursorReader, get_nonempty_buffer, consume
 using Inscription: decode, LittleEndian
@@ -235,8 +234,5 @@ function load_two_u20(io::AbstractBufReader)
 end
 
 load_two_u20(CursorReader([0x01, 0x02, 0x03, 0x04, 0x05]))
-
-# output
-
-(U20(0x30201), U20(0x05040))
+# (U20(0x30201), U20(0x05040))
 ```

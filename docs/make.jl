@@ -10,7 +10,7 @@ end
 
 DocMeta.setdocmeta!(Inscription, :DocTestSetup, meta; recursive = true)
 
-makedocs(
+makedocs(;
     modules = [Inscription],
     repo = Documenter.Remotes.GitHub("BioJulia", "Inscription.jl"),
     sitename = "Inscription.jl",
@@ -27,9 +27,6 @@ makedocs(
     ],
     authors = "Jakob Nybo Andersen",
     checkdocs = :public,
-    # The functions in these modules have docstrings for the REPL, but are deliberately
-    # left out of the reference page, since they just forward to Inscription's functions.
-    checkdocs_ignored_modules = [Inscription.Little, Inscription.Big],
 )
 
 deploydocs(;

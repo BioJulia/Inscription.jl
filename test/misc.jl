@@ -9,7 +9,7 @@
     try_encode_inbounds!(mem, i, x, e) = @inbounds try_encode!(mem, i, x, e)
     start_inbounds(mem, ::Type{T}, e) where {T} = @inbounds decode(mem, T, e)
     exact_inbounds(mem, i, ::Type{T}, e) where {T} = @inbounds decode_exact(mem, i, T, e)
-    little_inbounds(mem, i) = @inbounds Little.decode_next(mem, i, UInt16)
+    decode_next_inbounds(mem, i, ::Type{T}, e) where {T} = @inbounds decode_next(mem, i, T, e)
 
     # In bounds, the results are the same as without `@inbounds`
     for (T, e, _) in CODEC_CASES, i in 1:(length(mem) + 1 - max_encoded_size(T, e))
@@ -21,7 +21,7 @@
     @test exact_inbounds(mem, 4, UInt16, BigEndian()) === 0x0405
     # Whether bytes remain is always checked
     @test_error DecodeError(TrailingData) exact_inbounds(mem, 1, UInt16, BigEndian())
-    @test little_inbounds(mem, 4) === (0x0504, 6)
+    @test decode_next_inbounds(mem, 4, UInt16, LittleEndian()) === (0x0504, 6)
     v = zeros(UInt8, 6)
     @test encode_inbounds!(MemoryView(v), 3, 0x01020304, BigEndian()) === 4
     @test v == [0x00, 0x00, 0x01, 0x02, 0x03, 0x04]
@@ -63,7 +63,7 @@
         @test_throws LightBoundsError try_encode_inbounds!(backing[1:2], 4, 0xaabbccdd, BigEndian())
         @test decode_inbounds(short, 3, UInt16, BigEndian()) === 0x0506
         @test start_inbounds(short, UInt32, LittleEndian()) === 0x06050403
-        @test little_inbounds(short, 2) === (0x0504, 4)
+        @test decode_next_inbounds(short, 2, UInt16, LittleEndian()) === (0x0504, 4)
         @test try_encode!(backing[1:2], 2, 0xaabbccdd, BigEndian()) == EncodeError(InsufficientSpace)
         @test_throws LightBoundsError encode!(backing[1:2], 2, 0xaabbccdd, BigEndian())
         @test encode_inbounds!(backing[1:2], 2, 0xa1b1c1d1, BigEndian()) === 4
@@ -170,11 +170,6 @@ end
     @test store_into(io, ['b'], UTF8()) == (1, 1)
     @test store_all(io, ['c'], UTF8()) == (1, 1)
     @test io.vec == [0x61, 0xc3, 0xa9, 0x62, 0x63]
-    # The convenience modules
-    @test Little.decode(bytes, 2, UInt16) === 0x0302
-    dst = zeros(UInt16, 3)
-    @test Big.load_every!(CursorReader(bytes), dst) == 6
-    @test dst == [0x0102, 0x0304, 0x0506]
 
     # Strings are not converted implicitly, since that allocates
     s = "abcdef"
@@ -205,61 +200,6 @@ end
     encode_vector!(v, 0x0102)
     @test_allocs (@allocated decode_vector(bytes, 2)) == 0
     @test_allocs (@allocated encode_vector!(v, 0x0102)) == 0
-end
-
-@testset "Little and Big" begin
-    for (M, E) in ((Little, LittleEndian()), (Big, BigEndian()))
-        bytes = [0x01, 0x02, 0x03, 0x04, 0x05]
-        @test M.try_decode(MemoryView(bytes), UInt32) === try_decode(MemoryView(bytes), UInt32, E)
-        @test M.decode(MemoryView(bytes), UInt16) === decode(MemoryView(bytes), UInt16, E)
-        @test M.try_decode(MemoryView(bytes), 2, UInt32) === try_decode(MemoryView(bytes), 2, UInt32, E)
-        @test M.decode(MemoryView(bytes), 4, UInt16) === decode(MemoryView(bytes), 4, UInt16, E)
-        @test M.try_decode_next(MemoryView(bytes), 2, UInt32) === try_decode_next(MemoryView(bytes), 2, UInt32, E)
-        @test M.decode_next(MemoryView(bytes), 4, UInt16) === decode_next(MemoryView(bytes), 4, UInt16, E)
-        @test M.try_decode_exact(MemoryView(bytes), 2, UInt32) === try_decode_exact(MemoryView(bytes), 2, UInt32, E)
-        @test M.try_decode_exact(MemoryView(bytes), UInt16) == DecodeError(TrailingData)
-        @test M.decode_exact(MemoryView(bytes)[1:2], UInt16) === decode_exact(MemoryView(bytes)[1:2], UInt16, E)
-        @test M.decode_exact(MemoryView(bytes), 4, UInt16) === decode_exact(MemoryView(bytes), 4, UInt16, E)
-        @test M.load_exact(CursorReader(bytes), 4, UInt32) === load_exact(CursorReader(bytes), 4, UInt32, E)
-        @test M.try_load_exact(CursorReader(bytes), 5, UInt32) == DecodeError(TrailingData)
-        a = zeros(UInt8, 4)
-        b = zeros(UInt8, 4)
-        @test M.encode!(MemoryView(a), 0x0102) == encode!(MemoryView(b), 0x0102, E)
-        @test a == b
-        @test M.encode!(MemoryView(a), 3, 0x0304) == encode!(MemoryView(b), 3, 0x0304, E)
-        @test a == b
-        @test M.try_encode!(MemoryView(a), 0x0506) == try_encode!(MemoryView(b), 0x0506, E)
-        @test a == b
-        @test M.try_encode!(MemoryView(a), 4, 0x0708) === try_encode!(MemoryView(b), 4, 0x0708, E) == EncodeError(InsufficientSpace)
-        @test M.load(CursorReader(bytes), UInt32) === load(CursorReader(bytes), UInt32, E)
-        @test M.try_load(CursorReader(bytes), UInt64) == DecodeError(Truncated)
-        w1 = VecWriter()
-        w2 = VecWriter()
-        @test M.store(w1, 0x0102) == store(w2, 0x0102, E)
-        @test M.try_store(w1, 0x0304) === try_store(w2, 0x0304, E) === 2
-        @test M.try_encode!(SCRATCH, 0x0102) === M.encode!(SCRATCH, 0x0102) === 2
-        @test M.store_every(w1, MemoryView(UInt16[1, 2])) == store_every(w2, MemoryView(UInt16[1, 2]), E)
-        @test w1.vec == w2.vec
-        d1 = zeros(UInt16, 3)
-        d2 = zeros(UInt16, 3)
-        @test M.decode_all!(MemoryView(d1), MemoryView(bytes)) == decode_all!(MemoryView(d2), MemoryView(bytes), E)
-        @test d1 == d2
-        @test M.encode_all!(MemoryView(a), MemoryView(d1)) == encode_all!(MemoryView(b), MemoryView(d2), E)
-        @test a == b
-        @test M.load_into!(CursorReader(bytes), MemoryView(d1)) == load_into!(CursorReader(bytes), MemoryView(d2), E)
-        @test M.load_all!(CursorReader(bytes), MemoryView(d1)) == load_all!(CursorReader(bytes), MemoryView(d2), E)
-        @test d1 == d2
-        @test M.load_every!(CursorReader(bytes), MemoryView(d1)[1:2]) == load_every!(CursorReader(bytes), MemoryView(d2)[1:2], E)
-        @test d1 == d2
-        @test M.decode_every!(MemoryView(d1)[1:2], MemoryView(bytes)) == decode_every!(MemoryView(d2)[1:2], MemoryView(bytes), E)
-        @test d1 == d2
-        @test M.encode_every!(MemoryView(a), MemoryView(d1)[1:2]) == encode_every!(MemoryView(b), MemoryView(d2)[1:2], E)
-        @test a == b
-        @test M.store_into(w1, MemoryView(d1)) == store_into(w2, MemoryView(d2), E)
-        @test M.store_all(w1, MemoryView(d1)) == store_all(w2, MemoryView(d2), E)
-        @test w1.vec == w2.vec
-    end
-    @test_throws ArgumentError Little.store(VecWriter(), 'a')
 end
 
 @testset "DecodeError" begin

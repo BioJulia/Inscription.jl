@@ -215,10 +215,6 @@ end
     @test length(get_buffer(io)) == 2
     # Too-small capacity
     @test_throws IOError load_every!(BoundedReader(zeros(UInt8, 8), 2), MemoryView(zeros(UInt32, 2)), LittleEndian())
-    # The convenience modules
-    dst = zeros(UInt16, 2)
-    @test Big.load_every!(CursorReader([0x00, 0x01, 0x00, 0x02]), MemoryView(dst)) == 4
-    @test dst == [0x0001, 0x0002]
 end
 
 @testset "store_into / store_all" begin

@@ -6,7 +6,8 @@ are not unsafe.
 
 ```jldoctest
 using BufferIO: CursorReader, VecWriter
-using Inscription.Little # little endian encodings/decodings
+using Inscription
+const LE = LittleEndian()
 
 mem = collect(b"abcdefgh")
 rdr = CursorReader(mem)
@@ -15,22 +16,22 @@ wtr = VecWriter()
 # Load a u32 from index 1 of mem
 # Can also use `decode_exact`, `decode_next`, or try_* versions
 # of each of these three - they have slightly different semantics.
-u32 = decode(mem, 1, UInt32)
+u32 = decode(mem, 1, UInt32, LE)
 
 # Store that u32 back at index 5 of the same mem
 # Can also use `try_encode!` (again, slightly different semantics)
-encode!(mem, 5, u32)
+encode!(mem, 5, u32, LE)
 
 @assert mem == b"abcdabcd"
 
 # Load a u32 from the reader
 # Can also use `load_exact`, `try_load` and `try_load_exact`
-u32 = load(rdr, UInt32)
+u32 = load(rdr, UInt32, LE)
 @assert read(rdr) == b"abcd" # the rest, which `encode!` wrote above
 
 # Store that into the writer
 # Can also use `try_store`
-store(wtr, u32)
+store(wtr, u32, LE)
 
 String(wtr.vec)
 
@@ -44,7 +45,8 @@ This may be more efficient than the scalar operations above done in a loop.
 
 ```jldoctest
 using BufferIO: CursorReader, VecWriter
-using Inscription.Little # little endian encodings/decodings
+using Inscription
+const LE = LittleEndian()
 
 u8s = rand(UInt8, 128)
 f32s = rand(Float32, 32)
@@ -54,21 +56,21 @@ rdr = CursorReader(u8s)
 # Fill `f32s` with `Float32`s decoded from the bytes of `data`.
 # Can also use `decode_all!`
 data = UInt8[i for i in 1:128]
-decode_every!(f32s, data)
+decode_every!(f32s, data, LE)
 @assert f32s == ltoh.(reinterpret(Float32, data))
 
 # Encode all the f32s into the u8s byte array
 # Can also use `encode_all!`
-encode_every!(u8s, f32s)
+encode_every!(u8s, f32s, LE)
 @assert u8s == reinterpret(UInt8, htol.(f32s))
 
 # Fill f32s with data loaded from the reader
 # Could also use `load_into!` or `load_all!`
-load_every!(rdr, f32s)
+load_every!(rdr, f32s, LE)
 
 # Write data of f32s as byte encodings into writer
 # Could also use `store_into` or `store_all`
-store_every(wtr, f32s)
+store_every(wtr, f32s, LE)
 
 # output
 
@@ -82,7 +84,8 @@ then decode from the buffer with `@inbounds`, for maximal efficiency.
 
 ```jldoctest
 using BufferIO: AbstractBufReader, get_nonempty_buffer, consume, CursorReader
-using Inscription.Little # little endian encodings/decodings
+using Inscription
+const LE = LittleEndian()
 using MemoryViews: ImmutableMemoryView
 
 struct Header
@@ -110,11 +113,11 @@ function try_load_bgzip_header(io::AbstractBufReader)::Union{Header, Nothing}
     # Call `decode` in an inbounds context, since we know we have 12 bytes now.
     header = @inbounds begin
         Header(
-            decode(buffer, 1, NTuple{2, UInt8}),
+            decode(buffer, 1, NTuple{2, UInt8}, LE),
             buffer[3], buffer[4],
-            decode(buffer, 5, UInt32),
+            decode(buffer, 5, UInt32, LE),
             buffer[9], buffer[10],
-            decode(buffer, 11, UInt16),
+            decode(buffer, 11, UInt16, LE),
         )
     end
     consume(io, 12)
@@ -141,7 +144,7 @@ We can make Inscription use those by opting into the `BitsLoadable` trait.
 This will automatically make all reading and writing methods work.
 
 ```jldoctest
-using Inscription.Little
+using Inscription
 using BufferIO: CursorReader
 
 struct Point2D
@@ -157,7 +160,7 @@ end
 # Now all writer and reader functions work for big endian and little endian
 # encodings
 rdr = CursorReader(zeros(UInt8, 50))
-point = load(rdr, Point2D)
+point = load(rdr, Point2D, LittleEndian())
 
 # output
 
@@ -171,7 +174,7 @@ That means it can be read and written via pointer ops, but read instances must b
 We can do that by opting into the `BitsStorable` trait, and implementing the validation function `validate_bits`, which returns `nothing` for valid bytes, and `Invalid()` otherwise:
 
 ```jldoctest
-using Inscription.Little
+using Inscription
 using BufferIO: CursorReader
 
 struct EvenInteger
@@ -194,7 +197,7 @@ end
 # Now all writer and reader functions work for big endian and little endian
 # encodings
 rdr = CursorReader(b"44444444444444444")
-even = load(rdr, EvenInteger)
+even = load(rdr, EvenInteger, LittleEndian())
 
 # output
 
@@ -209,7 +212,7 @@ An odd-sized primitive, such as a 17-bit integer, could use the same mechanism:
 Load a 32-bit integer, and check the unused 15 bits are zeroed out in `try_from_proxy`.
 
 ```jldoctest
-using Inscription.Little
+using Inscription
 using BufferIO: CursorReader
 
 struct Padded
@@ -235,7 +238,7 @@ end
 # Now all writer and reader functions work for big endian and little endian
 # encodings
 rdr = CursorReader(b"123456789")
-padded = load(rdr, Padded)
+padded = load(rdr, Padded, LittleEndian())
 
 # output
 

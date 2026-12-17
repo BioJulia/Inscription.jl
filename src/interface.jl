@@ -589,7 +589,7 @@ decoded from, or else return [`TooShort`](@ref) or [`Invalid`](@ref) on error.
 This function should not be called directly. Add a method to this function under a [`Manual`](@ref)
 codec scheme to implement decoding for a codec.
 
-For more details, see the extended help below
+For more details, see the extended help below.
 
 # Examples
 ```jldoctest
@@ -863,22 +863,7 @@ or else `TooShort` or `Invalid` on error.
 This function should not be called directly. Add a method to this function under a [`Manual`](@ref)
 codec scheme to implement encoding for a codec.
 
-To write to `output`, use [`reserve_bytes`](@ref) or [`encode_field`](@ref). These may return
-`TooShort`, if not enough bytes are available, which then should be returned from this function,
-if these bytes are needed. Avoid returning `TooShort` in other situations. You may use the
-[`@?`](@ref) macro.
-
-Return `Invalid` if `x` has no valid encoding. This must be of type `Invalid{Q}`,
-where `Q <: P`, where `P` is [`codec_encode_invalid_type(T, E())`](@ref codec_encode_invalid_type)`.
-Thus, the returned `Invalid` contains a payload of type `Q`, which can be used to signal
-why `x` could not be encoded. The type `P` defaults to `Nothing`, so invalid can be returned
-with `Invalid()`. This payload is what ends up in the `EncodeError` returned to, or thrown to
-the user.
-
-On success, the returned byte count `n` must be nonnegative, and the codec must not
-write to any bytes of `output` after the first `n` bytes.
-On failure, this function must write to at most the first `max_encoded_size(T, enc)` bytes
-of `output`. If that is `Unbounded()`, this function may write to any byte of the output.
+For more details, see the extended help below.
 
 # Examples
 A hypothetical 24-bit unsigned integer `U24`, encoded in 3 bytes:
@@ -911,6 +896,32 @@ mem
  0x02
  0x03
 ```
+
+# Extended help
+## Contract
+On success, the returned byte count `n` must be nonnegative, and the codec must not
+write to any bytes of `output` after the first `n` bytes.
+
+On failure, this function must write to at most the first `max_encoded_size(T, enc)` bytes
+of `output`. If that is `Unbounded()`, this function may write to any byte of the output.
+
+## Writing to `output`
+To write to `output`, use [`reserve_bytes`](@ref) or [`encode_field`](@ref). These may return
+`TooShort`, if not enough bytes are available, which then should be returned from this function,
+if these bytes are needed. Avoid returning `TooShort` in other situations. You may use the
+[`@?`](@ref) macro.
+
+## Error handling
+`TooShort` should generally not be manually constructed. Instead, propagate it when
+it's returned from the functions reading `input`.
+
+`Invalid` works like for [`codec_try_decode`](@ref): return `Invalid` if `x` has no valid encoding.
+This must be of type `Invalid{Q}`, where `Q <: P`, where `P` is
+[`codec_encode_invalid_type(T, E())`](@ref codec_encode_invalid_type)`.
+Thus, the returned `Invalid` contains a payload of type `Q`, which can be used to signal
+why `x` could not be encoded. The type `P` defaults to `Nothing`, so invalid can be returned
+with `Invalid()`. This payload is what ends up in the `EncodeError` returned to, or thrown to
+the user.
 """
 function codec_try_encode! end
 
