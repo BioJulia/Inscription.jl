@@ -42,7 +42,11 @@ u16s = zeros(UInt16, 50)
 # Load from an AbstractBufReader:
 rdr = CursorReader(data)
 u32 = load(rdr, UInt32, LE) # one value
-(n_u16s_loaded, _) = load_prefix!(rdr, u16s, LE) # many values
+r = load_prefix!(rdr, u16s, LE) # many values
+if r isa BulkFailure && r.error.kind !== DecodeErrorKinds.EndOfInput
+    throw(r.error)
+end
+n_u16s_loaded = r isa BulkFailure ? r.elements : r[1]
 
 # Or, load from an array
 u32 = decode(data, UInt32, LE)

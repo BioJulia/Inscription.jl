@@ -13,7 +13,7 @@
         @test isequal([try_decode(MemoryView(bytes), 2 + (i - 1) * sizeof(T), T, e) for i in 1:37], values)
         dst = Vector{T}(undef, 40)
         src = MemoryView(bytes)[2:(1 + 37 * sizeof(T))]
-        @test decode_prefix!(MemoryView(dst), src, e) == (37, 37 * sizeof(T))
+        @test is_failure(decode_prefix!(MemoryView(dst), src, e), 37, 37 * sizeof(T), EndOfInput)
         @test isequal(dst[1:37], values)
         # Limited by dst
         dst = Vector{T}(undef, 10)
@@ -21,22 +21,22 @@
         @test isequal(dst, values[1:10])
         # Limited by dst bytes
         out = zeros(UInt8, 4 * sizeof(T) - 1)
-        @test encode_prefix!(MemoryView(out), MemoryView(values), e) == (3, 3 * sizeof(T))
+        @test is_failure(encode_prefix!(MemoryView(out), MemoryView(values), e), 3, 3 * sizeof(T), InsufficientSpace)
         @test decode_prefix!(MemoryView(Vector{T}(undef, 3)), MemoryView(out), e) == (3, 3 * sizeof(T))
         # Empty
         @test decode_prefix!(MemoryView(T[]), MemoryView(bytes), e) == (0, 0)
-        @test encode_prefix!(MemoryView(UInt8[]), MemoryView(values), e) == (0, 0)
+        @test is_failure(encode_prefix!(MemoryView(UInt8[]), MemoryView(values), e), 0, 0, InsufficientSpace)
         @test encode_prefix!(MemoryView(bytes), MemoryView(T[]), e) == (0, 0)
     end
 
     # Stops at invalid data
     dst = zeros(Bool, 5)
-    @test decode_prefix!(MemoryView(dst), MemoryView([0x01, 0x00, 0x02, 0x01]), LittleEndian()) == (2, 2)
+    @test is_failure(decode_prefix!(MemoryView(dst), MemoryView([0x01, 0x00, 0x02, 0x01]), LittleEndian()), 2, 2, InvalidData)
     @test dst[1:2] == [true, false]
 
     # Memory that `MemoryView` can view is accepted too, see "Memory-like arguments"
-    @test decode_prefix!(zeros(UInt8, 2), MemoryView([0x01]), LittleEndian()) == (1, 1)
-    @test decode_prefix!(MemoryView(zeros(UInt8, 2)), [0x01], LittleEndian()) == (1, 1)
+    @test is_failure(decode_prefix!(zeros(UInt8, 2), MemoryView([0x01]), LittleEndian()), 1, 1, EndOfInput)
+    @test is_failure(decode_prefix!(MemoryView(zeros(UInt8, 2)), [0x01], LittleEndian()), 1, 1, EndOfInput)
     @test encode_prefix!(MemoryView(zeros(UInt8, 2)), [0x01], LittleEndian()) == (1, 1)
     @test load_chunk!(CursorReader([0x01]), zeros(UInt8, 1), LittleEndian()) == (1, 1)
     @test store_all(VecWriter(), [0x01], LittleEndian()) == 1
@@ -48,10 +48,10 @@
     # Variable-length encodings
     s = "aé€😀\xe2\x82"
     dst = Vector{Char}(undef, 10)
-    @test decode_prefix!(MemoryView(dst), MemoryView(s), UTF8()) == (length(s), ncodeunits(s))
+    @test is_failure(decode_prefix!(MemoryView(dst), MemoryView(s), UTF8()), length(s), ncodeunits(s), EndOfInput)
     @test dst[1:length(s)] == collect(s)
     out = zeros(UInt8, 8)
-    @test encode_prefix!(MemoryView(out), MemoryView(collect(s)), UTF8()) == (3, 6) # no room for the 4 bytes of 😀
+    @test is_failure(encode_prefix!(MemoryView(out), MemoryView(collect(s)), UTF8()), 3, 6, InsufficientSpace)
     @test out[1:6] == codeunits("aé€")
     @test encode_prefix!(MemoryView(zeros(UInt8, 20)), MemoryView(collect(s)), UTF8()) == (length(s), ncodeunits(s))
 end
@@ -122,7 +122,7 @@ end
 
         io = BoundedReader(data, 16; max_fill)
         dst = Vector{T}(undef, 50)
-        @test load_prefix!(io, MemoryView(dst), LittleEndian()) == (n, n * sizeof(T))
+        @test is_failure(load_prefix!(io, MemoryView(dst), LittleEndian()), n, n * sizeof(T), 41 % sizeof(T) == 0 ? EndOfInput : Truncated)
         @test dst[1:n] == expected
         r = try_load(io, T, LittleEndian())
         @test is_err(r, (41 % sizeof(T) == 0) ? EndOfInput : Truncated)
@@ -131,8 +131,12 @@ end
         dst = Vector{T}(undef, 50)
         total = 0
         while true
-            (k, b) = load_chunk!(io, MemoryView(dst)[(total + 1):end], LittleEndian())
-            iszero(k) && break
+            result = load_chunk!(io, MemoryView(dst)[(total + 1):end], LittleEndian())
+            if result isa BulkFailure
+                @test is_failure(result, 0, 0, 41 % sizeof(T) == 0 ? EndOfInput : Truncated)
+                break
+            end
+            (k, b) = result
             @test k ≥ 1
             @test b == k * sizeof(T)
             total += k
@@ -143,12 +147,12 @@ end
 
     @test load_chunk!(CursorReader([0x01]), MemoryView(UInt8[]), LittleEndian()) == (0, 0)
     @test load_prefix!(CursorReader([0x01]), MemoryView(UInt8[]), LittleEndian()) == (0, 0)
-    @test load_chunk!(CursorReader(UInt8[]), MemoryView(zeros(UInt8, 3)), LittleEndian()) == (0, 0)
+    @test is_failure(load_chunk!(CursorReader(UInt8[]), MemoryView(zeros(UInt8, 3)), LittleEndian()), 0, 0, EndOfInput)
 
     # Stops at an invalid element, consuming nothing of it
     io = CursorReader([0x01, 0x00, 0x01, 0x05, 0x01])
     dst = zeros(Bool, 5)
-    @test load_prefix!(io, MemoryView(dst), BigEndian()) == (3, 3)
+    @test is_failure(load_prefix!(io, MemoryView(dst), BigEndian()), 3, 3, InvalidData)
     @test dst[1:3] == [true, false, true]
     @test is_err(try_load(io, Bool, BigEndian()), InvalidData)
     @test length(get_buffer(io)) == 2
@@ -158,13 +162,13 @@ end
     for max_fill in 1:5, cap in 4:6
         io = BoundedReader(s, cap; max_fill)
         dst = Vector{Char}(undef, 30)
-        @test load_prefix!(io, MemoryView(dst), UTF8()) == (length(s), ncodeunits(s))
+        @test is_failure(load_prefix!(io, MemoryView(dst), UTF8()), length(s), ncodeunits(s), EndOfInput)
         @test dst[1:length(s)] == collect(s)
         @test is_err(try_load(io, Char, UTF8()), EndOfInput)
     end
     io = ChunkedReader([[0x61, 0xe2], [0x82], [0xac, 0x62, 0xe2]])
     dst = Vector{Char}(undef, 10)
-    @test load_prefix!(io, MemoryView(dst), UTF8()) == (4, 6)
+    @test is_failure(load_prefix!(io, MemoryView(dst), UTF8()), 4, 6, EndOfInput)
     @test dst[1:4] == ['a', '€', 'b', '\xe2']
 
     # Too-small capacity
@@ -283,4 +287,28 @@ end
     @test store_all(io, MemoryView([true, false]), LittleEndian()) == 2
     @test store_all(io, MemoryView(Fruit[banana]), LittleEndian()) == 2
     @test io.vec == [0x01, 0x00, 0x03, 0x02]
+end
+
+@testset "Bulk failure propagation" begin
+    function read_count(io, dst)
+        (n, _) = @? load_prefix!(io, dst, LittleEndian())
+        return n
+    end
+    dst = zeros(UInt16, 2)
+    @test read_count(CursorReader([0x01, 0x00, 0x02, 0x00]), dst) == 2
+    io = CursorReader([0x03, 0x00, 0xff])
+    failure = read_count(io, dst)
+    @test is_failure(failure, 1, 2, Truncated)
+    @test dst == [0x0003, 0x0002]
+    @test position(io) == 2
+    @test_throws MethodError ((n, b) = failure)
+
+    # A buffer boundary ends one chunk. The next detects the invalid proxy after one value.
+    sink = UInt8[]
+    io = BoundedWriter(sink, 2)
+    values = [Narrow(1), Narrow(2), Narrow(-1)]
+    @test store_chunk(io, values, BigEndian()) == (1, 2)
+    @test is_failure(store_chunk(io, values[2:end], BigEndian()), 1, 2, InvalidValue)
+    flush(io)
+    @test sink == [0x00, 0x01, 0x00, 0x02]
 end

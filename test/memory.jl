@@ -136,7 +136,8 @@ end
     for (src, e) in ((['a', '€', 'é', '😀'], UTF8()), ([true, false, true], CBool()))
         for len in 0:12
             buf = fill(0xaa, len)
-            (_, n_bytes) = encode_prefix!(MemoryView(buf), MemoryView(src), e)
+            r = encode_prefix!(MemoryView(buf), MemoryView(src), e)
+            n_bytes = r isa BulkFailure ? r.bytes : r[2]
             @test all(==(0xaa), buf[(n_bytes + 1):end])
         end
     end

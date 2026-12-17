@@ -170,13 +170,13 @@ end
 
     # Bulk functions stop at the first invalid element, and the `_all` functions throw its error
     dst = fill(Odd16(0x0001), 3)
-    @test decode_prefix!(dst, [0x01, 0x00, 0x02, 0x00, 0x03, 0x00], LittleEndian()) == (1, 2)
+    @test decode_prefix!(dst, [0x01, 0x00, 0x02, 0x00, 0x03, 0x00], LittleEndian()) === BulkFailure(1, 2, derr(Odd16, LittleEndian(), InvalidData, EvenBits(0x0002)))
     @test_throws derr(Odd16, LittleEndian(), InvalidData, EvenBits(0x0002)) decode_all!(dst, [0x01, 0x00, 0x02, 0x00, 0x03, 0x00], LittleEndian())
     @test_throws derr(Odd16, LittleEndian(), InvalidData, EvenBits(0x0002)) load_all!(CursorReader([0x01, 0x00, 0x02, 0x00, 0x03, 0x00]), dst, LittleEndian())
-    @test load_prefix!(CursorReader([0x01, 0x00, 0x02, 0x00]), dst, LittleEndian()) == (1, 2)
+    @test load_prefix!(CursorReader([0x01, 0x00, 0x02, 0x00]), dst, LittleEndian()) === BulkFailure(1, 2, derr(Odd16, LittleEndian(), InvalidData, EvenBits(0x0002)))
     dst = zeros(UInt8, 3)
-    @test decode_prefix!(dst, MemoryView("12 999"), Digits()) == (1, 2)
-    @test decode_prefix!(dst, MemoryView("999"), Digits()) == (0, 0)
+    @test decode_prefix!(dst, MemoryView("12 999"), Digits()) === BulkFailure(1, 2, perr(InvalidData, NoDigits))
+    @test decode_prefix!(dst, MemoryView("999"), Digits()) === BulkFailure(0, 0, perr(InvalidData, Overflow))
     @test_throws perr(InvalidData, Overflow) decode_all!(dst, MemoryView("999"), Digits())
     @test_throws perr(InvalidData, Overflow) load_all!(CursorReader("999"), dst, Digits())
     dst = fill(Tagged(Odd16(0x0001), false, low), 2)
@@ -190,10 +190,10 @@ end
     @test try_store(VecWriter(), 'é', Ascii()) === aerr(InvalidValue, NotAscii('é'))
     @test_throws aerr(InvalidValue, NotAscii('é')) encode!(MemoryView(zeros(UInt8, 1)), 'é', Ascii())
     @test_throws aerr(InvalidValue, NotAscii('é')) store(VecWriter(), 'é', Ascii())
-    @test encode_prefix!(zeros(UInt8, 3), ['a', 'é', 'b'], Ascii()) == (1, 1)
+    @test encode_prefix!(zeros(UInt8, 3), ['a', 'é', 'b'], Ascii()) === BulkFailure(1, 1, aerr(InvalidValue, NotAscii('é')))
     @test_throws aerr(InvalidValue, NotAscii('é')) encode_all!(zeros(UInt8, 3), ['a', 'é', 'b'], Ascii())
     @test_throws aerr(InvalidValue, NotAscii('é')) store_all(VecWriter(), ['a', 'é', 'b'], Ascii())
-    @test store_prefix(VecWriter(), ['a', 'é', 'b'], Ascii()) == (1, 1)
+    @test store_prefix(VecWriter(), ['a', 'é', 'b'], Ascii()) === BulkFailure(1, 1, aerr(InvalidValue, NotAscii('é')))
 
     # Proxies pass on the payloads of `try_to_proxy`
     berr(kind, payload = nothing) = eerr(Bounded, LittleEndian(), kind, payload)
@@ -354,4 +354,52 @@ end
     @test count_out_of_range(io, xs) == 1
     empty!(io.vec)
     @test_allocs (@allocated count_out_of_range(io, xs)) == 0
+end
+
+# A fresh mutable payload makes a retry observable, even for identical input.
+struct RejectZero{Size} <: Encoding end
+const REJECTIONS = Vector{UInt8}[]
+Inscription.codec_max_encoded_size(::Type{UInt8}, ::RejectZero{Size}) where {Size} = Size()
+Inscription.codec_decode_invalid_type(::Type{UInt8}, ::RejectZero) = Vector{UInt8}
+Inscription.codec_encode_invalid_type(::Type{UInt8}, ::RejectZero) = Vector{UInt8}
+function reject_zero()
+    payload = UInt8[0]
+    push!(REJECTIONS, payload)
+    return Invalid(payload)
+end
+function Inscription.codec_try_decode(input::DecodeInput, ::Type{UInt8}, ::RejectZero)
+    x = (@? require_bytes(input, 1))[1]
+    return iszero(x) ? reject_zero() : (x, 1)
+end
+function Inscription.codec_try_encode!(output::EncodeOutput, x::UInt8, ::RejectZero)
+    iszero(x) && return reject_zero()
+    (@? reserve_bytes(output, 1))[1] = x
+    return 1
+end
+
+@testset "Bulk operations preserve the first rejection" begin
+    for enc in (RejectZero{Val{1}}(), RejectZero{Unbounded}()), n in (0, 3)
+        src = [fill(0x01, n); 0x00]
+        dst = similar(src)
+        for (f, args) in (
+                (decode_prefix!, (dst, src)), (encode_prefix!, (dst, src)),
+                (load_chunk!, (CursorReader(src), dst)), (store_chunk, (VecWriter(undef, 8), src)),
+                (load_prefix!, (BoundedReader(src, 2), dst)), (store_prefix, (BoundedWriter(UInt8[], 2), src)),
+            )
+            empty!(REJECTIONS)
+            r = f(args..., enc)
+            @test r isa BulkFailure
+            @test (r.elements, r.bytes) == (n, n)
+            @test r.error.payload === only(REJECTIONS)
+            @test_throws MethodError iterate(r)
+        end
+        for (f, args) in (
+                (decode_all!, (dst, src)), (encode_all!, (dst, src)),
+                (load_all!, (CursorReader(src), dst)), (store_all, (VecWriter(), src)),
+            )
+            empty!(REJECTIONS)
+            err = thrown_error(() -> f(args..., enc))
+            @test err.payload === only(REJECTIONS)
+        end
+    end
 end

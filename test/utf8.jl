@@ -164,7 +164,7 @@ end
     for max_fill in 1:3
         io = BoundedReader("aé€\xe2\x82!", 3; max_fill)
         dst = Vector{Char}(undef, 10)
-        @test load_prefix!(io, MemoryView(dst), UTF8()) == (5, ncodeunits("aé€\xe2\x82!"))
+        @test is_failure(load_prefix!(io, MemoryView(dst), UTF8()), 5, ncodeunits("aé€\xe2\x82!"), EndOfInput)
         @test dst[1:5] == collect("aé€\xe2\x82!")
     end
 

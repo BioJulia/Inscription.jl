@@ -24,7 +24,7 @@
     @test is_err(try_decode(MemoryView(invalid), Nest, BigEndian()), InvalidData)
     @test is_err(try_load(CursorReader(invalid), Span, BigEndian()), InvalidData)
     valid = [0x00, 0x01, 0x00, 0x02]
-    @test decode_prefix!(MemoryView(Vector{Span}(undef, 3)), MemoryView([valid; valid; invalid]), BigEndian()) == (2, 8)
+    @test is_failure(decode_prefix!(MemoryView(Vector{Span}(undef, 3)), MemoryView([valid; valid; invalid]), BigEndian()), 2, 8, InvalidData)
     # The proxy decides the error kinds
     @test is_err(try_decode(MemoryView(valid[1:3]), Span, BigEndian()), Truncated)
     @test is_err(try_decode(MemoryView(UInt8[]), Span, BigEndian()), EndOfInput)
@@ -64,10 +64,10 @@
     end
     narrows = [Narrow(1), Narrow(2), Narrow(-1), Narrow(3)]
     buf = zeros(UInt8, 16)
-    @test encode_prefix!(MemoryView(buf), MemoryView(narrows), e) == (2, 4)
+    @test is_failure(encode_prefix!(MemoryView(buf), MemoryView(narrows), e), 2, 4, InvalidValue)
     @test buf[1:4] == [0x00, 0x01, 0x00, 0x02]
     io = VecWriter()
-    @test store_prefix(io, narrows, e) == (2, 4)
+    @test is_failure(store_prefix(io, narrows, e), 2, 4, InvalidValue)
     @test io.vec == [0x00, 0x01, 0x00, 0x02]
 
     # Proxies that can't be used

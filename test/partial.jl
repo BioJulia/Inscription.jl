@@ -31,10 +31,10 @@
     @test load(CursorReader([0x31, 0x32]), UInt8, Decimal()) === 0x0c
     io = StallingReader([[0x37, 0x20, 0x34, 0x32], [0x20]])
     dst = zeros(UInt8, 3)
-    @test load_chunk!(io, MemoryView(dst), Decimal()) == (1, 1)
+    @test is_failure(load_chunk!(io, MemoryView(dst), Decimal()), 1, 1, InvalidData)
     @test dst[1] == 7
     consume(io, 1) # the space
-    @test load_chunk!(io, MemoryView(dst), Decimal()) == (1, 2)
+    @test is_failure(load_chunk!(io, MemoryView(dst), Decimal()), 1, 2, InvalidData)
     @test dst[1] == 42
     @test decode(MemoryView(b"42"), UInt8, Decimal()) === 0x2a
     @test is_err(try_decode(MemoryView(b"256"), UInt8, Decimal()), InvalidData)

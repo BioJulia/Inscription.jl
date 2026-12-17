@@ -8,6 +8,7 @@ bytes_le(x) = collect(reinterpret(UInt8, [htol(x)]))
 bytes_be(x) = collect(reinterpret(UInt8, [hton(x)]))
 
 is_err(x, kind) = x isa DecodeError && x.kind === kind
+is_failure(r, n, b, kind) = r isa BulkFailure && (r.elements, r.bytes, r.error.kind) === (n, b, kind)
 
 # Allocation freedom is only a goal from Julia 1.14, which, among other things, no
 # longer boxes un-inlined `Union` return values with pointerful members. On earlier

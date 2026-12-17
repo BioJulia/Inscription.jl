@@ -116,8 +116,15 @@ Inside a function, [`@?`](@ref) can return the error early.
 | Goal | Memory | BufferIO | Result |
 |:-----|:-------|:---------|:-------|
 | Process the whole array or throw | [`decode_all!`](@ref), [`encode_all!`](@ref) | [`load_all!`](@ref), [`store_all`](@ref) | Bytes |
-| Process the longest valid prefix that fits | [`decode_prefix!`](@ref), [`encode_prefix!`](@ref) | [`load_prefix!`](@ref), [`store_prefix`](@ref) | (Elements, bytes) |
-| Let the buffer determine the chunk size | — | [`load_chunk!`](@ref), [`store_chunk`](@ref) | (Elements, bytes) |
+| Process the longest valid prefix that fits | [`decode_prefix!`](@ref), [`encode_prefix!`](@ref) | [`load_prefix!`](@ref), [`store_prefix`](@ref) | (Elements, bytes) or [`BulkFailure`](@ref) |
+| Let the buffer determine the chunk size | — | [`load_chunk!`](@ref), [`store_chunk`](@ref) | (Elements, bytes) or [`BulkFailure`](@ref) |
+
+Check `result isa BulkFailure` before unpacking a pair. On failure,
+`result.elements` and `result.bytes` count only completed elements and their
+bytes. The original error is available as `result.error`, including any codec
+payload. An empty request succeeds with `(0, 0)` for all prefix and chunk
+operations. Use [`@?`](@ref) to return a whole failure from a function when
+its counts already describe the progress you want to report.
 
 ### Fill or write an entire array
 
@@ -147,36 +154,55 @@ load_all!(CursorReader(writer.vec), dst, LE)
 
 ### Read as much as possible
 
-Always check the element count returned by a prefix operation. Only the first
-`n` entries of the destination contain newly decoded values. If the array was
-not filled, retry the next element to learn why processing stopped.
+A reader can reach EOF between elements or partway through one. This
+example accepts a final short batch only at a clean end of input. It throws
+on truncated or invalid data, leaving the failing element in the reader.
+
+```jldoctest
+using Inscription, BufferIO
+
+function read_batch!(reader, dst)
+    result = load_prefix!(reader, dst, LittleEndian())
+    if result isa BulkFailure
+        result.error.kind === DecodeErrorKinds.EndOfInput || throw(result.error)
+        return result.elements
+    end
+    return result[1]
+end
+
+dst = Vector{UInt16}(undef, 3)
+n = read_batch!(CursorReader([0x01, 0x00, 0x02, 0x00]), dst)
+dst[1:n]
+
+# output
+
+2-element Vector{UInt16}:
+ 0x0001
+ 0x0002
+```
+
+### Process one chunk at a time
+
+Use chunk operations when processing can start as soon as some values are
+available. A short nonempty chunk can simply reflect the buffer boundary.
+Process those elements and continue. If the codec detects an invalid element,
+the chunk returns `BulkFailure` even if earlier elements succeeded. A reader
+reports `EndOfInput` when no bytes remain for the first requested element.
+A partial encoding at EOF can instead give `Truncated`.
 
 ```jldoctest
 using Inscription, BufferIO
 
 reader = CursorReader([0x01, 0x02, 0x00])
 dst = Vector{Bool}(undef, 3)
-n, bytes = load_prefix!(reader, dst, LittleEndian())
-@assert n < length(dst)
-err = try_load(reader, Bool, LittleEndian())
-(n, bytes, dst[1], err.kind === DecodeErrorKinds.InvalidData)
+result = load_chunk!(reader, dst, LittleEndian())
+@assert result isa BulkFailure && result.error.kind === DecodeErrorKinds.InvalidData
+(result.elements, result.bytes, dst[1], position(reader))
 
 # output
 
-(1, 1, true, true)
+(1, 1, true, 1)
 ```
-
-For `decode_prefix!`, retry with `try_decode(src, bytes + 1, eltype(dst), enc)`.
-For `encode_prefix!`, use `try_encode!(dst, bytes + 1, src[n + 1], enc)`.
-For `store_prefix`, use `try_store(writer, src[n + 1], enc)`.
-
-### Process one chunk at a time
-
-Use chunk operations when processing can start as soon as some values are
-available. A short nonempty chunk can simply reflect the buffer boundary.
-Process those elements and continue. For a nonempty request, zero elements
-means the next value could not be processed. Use the scalar `try_` function to
-distinguish EOF from a data error.
 
 ## Common pitfalls
 

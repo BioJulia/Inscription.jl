@@ -173,8 +173,7 @@ end
     # Bulk
     dst = similar(xs)
     @test decode_all!(dst, all_bytes, e) == length(all_bytes) && dst == xs
-    @test decode_prefix!(similar(xs), all_bytes[1:(end - 1)], e) ==
-        (length(xs) - 1, length(all_bytes) - length(encode_unbounded(last(xs), e)))
+    @test is_failure(decode_prefix!(similar(xs), all_bytes[1:(end - 1)], e), length(xs) - 1, length(all_bytes) - length(encode_unbounded(last(xs), e)), Truncated)
     out = similar(all_bytes)
     @test encode_all!(out, xs, e) == length(out) && out == all_bytes
     for f in (load_all!, load_prefix!), io in readers_of(all_bytes)
@@ -200,14 +199,14 @@ end
     bytes = encode_unbounded((0x00000000, LengthPrefixed("ab"), NulTerminated("c"), true), e)
     for io in readers_of(bytes)
         @test is_err(try_load(io, Entry, e), InvalidData)
-        @test load_prefix!(io, Vector{Entry}(undef, 2), e) == (0, 0)
+        @test is_failure(load_prefix!(io, Vector{Entry}(undef, 2), e), 0, 0, InvalidData)
         @test_error DecodeError(InvalidData) load_all!(io, Vector{Entry}(undef, 1), e)
         @test read(io) == bytes
     end
     io = VecWriter()
     bad = (UInt8(1), NulTerminated("a\0b"))
     @test try_store(io, bad, e) == EncodeError(InvalidValue)
-    @test store_prefix(io, [(UInt8(1), NulTerminated("a")), bad], e) == (1, 3)
+    @test is_failure(store_prefix(io, [(UInt8(1), NulTerminated("a")), bad], e), 1, 3, InvalidValue)
     @test io.vec == [0x01, UInt8('a'), 0x00]
     # Corrupt lengths neither throw nor allocate in proportion to the length
     for len in (typemax(UInt64), UInt64(typemax(Int)), UInt64(1) << 40)

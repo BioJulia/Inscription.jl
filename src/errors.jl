@@ -91,8 +91,8 @@ For the current possible kinds, see the docs of [`DecodeErrorKind`](@ref).
 The type of `P` is [`decode_invalid_type(T, enc)`](@ref decode_invalid_type),
 and defaults to `Nothing`.
 
-Functions prefixed with `try_` return a `DecodeError` instead of throwing it.
-The functions without the prefix throw the same value.
+Prefix and chunk operations return the error in a [`BulkFailure`](@ref).
+[`decode_all!`](@ref) and [`load_all!`](@ref) throw it.
 
 See also: [`DecodeErrorKinds.DecodeErrorKind`](@ref), [`@?`](@ref)
 
@@ -260,8 +260,9 @@ For the current possible kinds, see the docs of [`EncodeErrorKind`](@ref).
 The type of `P` is [`encode_invalid_type(T, enc)`](@ref encode_invalid_type),
 and defaults to `Nothing`.
 
-Functions prefixed with `try_` return an `EncodeError` instead of throwing it.
-The functions without the prefix throw the same value.
+Prefix and chunk operations return the error in a [`BulkFailure`](@ref).
+[`encode_all!`](@ref) and [`store_all`](@ref) throw on failure. If the
+destination is too short, `encode_all!` throws a `LightBoundsError`.
 
 See also: [`EncodeErrorKinds.EncodeErrorKind`](@ref), [`@?`](@ref)
 
@@ -305,6 +306,30 @@ function Base.showerror(io::IO, err::EncodeError)
     print(io, "EncodeError: ", str)
     show_payload(io, err.payload)
     return nothing
+end
+
+"""
+    BulkFailure{E}
+
+A prefix or chunk operation stopped before completing the request.
+
+* `elements::Int` counts the elements successfully processed.
+* `bytes::Int` counts the bytes read or written for those elements.
+* `error::E` is the [`DecodeError`](@ref) or [`EncodeError`](@ref) that stopped
+  the operation, including its original payload.
+
+A failure cannot be destructured as a pair. Check `result isa BulkFailure`
+before unpacking the counts, or use [`@?`](@ref) to return the entire failure
+from the enclosing function. A short chunk at a buffer boundary can still
+succeed. I/O errors throw.
+
+See also: [`decode_prefix!`](@ref), [`encode_prefix!`](@ref), [`load_prefix!`](@ref),
+[`store_prefix`](@ref), [`load_chunk!`](@ref), [`store_chunk`](@ref).
+"""
+struct BulkFailure{E}
+    elements::Int
+    bytes::Int
+    error::E
 end
 
 """
@@ -380,7 +405,7 @@ anonymous local variable and so cannot clash with any variable from the enclosin
 
 ```julia
 x = expr
-if x isa Union{DecodeError, EncodeError, TooShort, Invalid}
+if x isa Union{DecodeError, EncodeError, BulkFailure, TooShort, Invalid}
     return x
 else
     x
@@ -405,7 +430,7 @@ DecodeError{Union{}}(Inscription.DecodeErrorKinds.Truncated)
 macro var"?"(expr)
     return quote
         result = $(esc(expr))
-        result isa Union{DecodeError, EncodeError, TooShort, Invalid} && return result
+        result isa Union{DecodeError, EncodeError, BulkFailure, TooShort, Invalid} && return result
         result
     end
 end

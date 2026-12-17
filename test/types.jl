@@ -35,7 +35,7 @@
     # Bulk functions stop at the value
     src = ['a', 'b', 'λ', 'c']
     buf = fill(0xaa, 6)
-    @test encode_prefix!(MemoryView(buf), MemoryView(src), Latin1()) == (2, 2)
+    @test is_failure(encode_prefix!(MemoryView(buf), MemoryView(src), Latin1()), 2, 2, InvalidValue)
     @test buf[1:2] == [0x61, 0x62]
     @test try_encode!(MemoryView(buf), 3, src[3], Latin1()) == EncodeError(InvalidValue)
     for cap in (1, 2, 3, 100)
@@ -49,14 +49,14 @@
     for cap in (1, 2, 3, 100)
         sink = UInt8[]
         io = BoundedWriter(sink, cap)
-        @test store_prefix(io, MemoryView(src), Latin1()) == (2, 2)
-        @test store_prefix(io, MemoryView(src), Latin1()) == (2, 2)
+        @test is_failure(store_prefix(io, MemoryView(src), Latin1()), 2, 2, InvalidValue)
+        @test is_failure(store_prefix(io, MemoryView(src), Latin1()), 2, 2, InvalidValue)
         flush(io)
         @test sink == [0x61, 0x62, 0x61, 0x62]
     end
     io = VecWriter()
-    @test store_chunk(io, MemoryView(['λ']), Latin1()) == (0, 0)
-    @test store_prefix(io, MemoryView(['λ']), Latin1()) == (0, 0)
+    @test is_failure(store_chunk(io, MemoryView(['λ']), Latin1()), 0, 0, InvalidValue)
+    @test is_failure(store_prefix(io, MemoryView(['λ']), Latin1()), 0, 0, InvalidValue)
     @test isempty(io.vec)
     buf = fill(0xaa, 6)
     @test_error EncodeError(InvalidValue) encode_all!(MemoryView(buf), MemoryView(src), Latin1())
@@ -123,10 +123,10 @@ end
         @test encode_prefix!(MemoryView(bytes), MemoryView(values), e) == (20, 320)
         @test [decode(MemoryView(bytes), 16 * (i - 1) + 1, Nested, e) for i in 1:20] == values
         dst = Vector{Nested}(undef, 25)
-        @test decode_prefix!(MemoryView(dst), MemoryView(bytes), e) == (20, 320)
+        @test is_failure(decode_prefix!(MemoryView(dst), MemoryView(bytes), e), 20, 320, Truncated)
         @test dst[1:20] == values
         dst = Vector{Nested}(undef, 25)
-        @test load_prefix!(ChunkedReader([bytes[i:min(i + 6, end)] for i in 1:7:length(bytes)]), MemoryView(dst), e) == (20, 320)
+        @test is_failure(load_prefix!(ChunkedReader([bytes[i:min(i + 6, end)] for i in 1:7:length(bytes)]), MemoryView(dst), e), 20, 320, Truncated)
         @test dst[1:20] == values
         w = VecWriter()
         @test store_all(w, MemoryView(values), e) == 320
@@ -148,7 +148,7 @@ end
     @test decode(MemoryView([valid; valid]), Outer, BigEndian()) === Outer(Flagged(true, 0x00, banana), Flagged(true, 0x00, banana))
     @test is_err(try_decode(MemoryView([valid; breaks_invariant]), Outer, BigEndian()), InvalidData)
     @test is_err(try_decode(MemoryView([valid; [0x03, 0x00, 0x02, 0x03]]), Outer, BigEndian()), InvalidData)
-    @test decode_prefix!(MemoryView(Vector{Outer}(undef, 3)), MemoryView([valid; valid; valid; breaks_invariant]), BigEndian()) == (1, 8)
+    @test is_failure(decode_prefix!(MemoryView(Vector{Outer}(undef, 3)), MemoryView([valid; valid; valid; breaks_invariant]), BigEndian()), 1, 8, InvalidData)
 
     # Types of size zero are not supported, also by the bulk functions, which
     # divide by the size
@@ -285,7 +285,7 @@ end
         @test buf[1:(end - 1)] == all_bytes
         # Limited by the input
         dst = Vector{T}(undef, 6)
-        @test decode_prefix!(dst, MemoryView(buf)[1:(end - 1)], e) == (5, length(all_bytes))
+        @test is_failure(decode_prefix!(dst, MemoryView(buf)[1:(end - 1)], e), 5, length(all_bytes), EndOfInput)
         @test dst[1:5] == xs
         chunks = [all_bytes[i:min(i + 2, end)] for i in 1:3:length(all_bytes)]
         dst = Vector{T}(undef, 5)

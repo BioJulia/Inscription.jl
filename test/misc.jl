@@ -89,7 +89,7 @@ end
         io = CursorReader(zeros(UInt8, 10))
         @test_throws ErrorException try_load(io, T, Liar())
         @test_throws ErrorException load_chunk!(io, MemoryView(zeros(T, 3)), Liar())
-        @test load_prefix!(io, MemoryView(zeros(UInt8, 20)), LittleEndian()) == (10, 10)
+        @test is_failure(load_prefix!(io, MemoryView(zeros(UInt8, 20)), LittleEndian()), 10, 10, EndOfInput)
         io = VecWriter()
         @test_throws ErrorException store(io, zero(T), Liar())
         @test_throws ErrorException store_all(io, MemoryView(zeros(T, 3)), Liar())
@@ -154,7 +154,7 @@ end
     @test load_chunk!(CursorReader(bytes), dst, LittleEndian()) == (2, 4)
     @test dst == [0x0201, 0x0403]
     dst = zeros(UInt16, 4)
-    @test load_prefix!(CursorReader(bytes), dst, BigEndian()) == (3, 6)
+    @test is_failure(load_prefix!(CursorReader(bytes), dst, BigEndian()), 3, 6, EndOfInput)
     @test dst[1:3] == [0x0102, 0x0304, 0x0506]
     dst = zeros(UInt16, 3)
     @test load_all!(CursorReader(bytes), dst, BigEndian()) == 6

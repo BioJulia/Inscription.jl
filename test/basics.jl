@@ -185,13 +185,13 @@ function test_odd_bits(T, le::Vector{UInt8}, value)
     # Bulk, and loading byte by byte
     data = vcat(be, be, be[1:(n - 1)])
     dst = MemoryView(Vector{T}(undef, 3))
-    @test decode_prefix!(dst, MemoryView(data), BigEndian()) == (2, 2n)
+    @test is_failure(decode_prefix!(dst, MemoryView(data), BigEndian()), 2, 2n, n == 1 ? EndOfInput : Truncated)
     @test all(==(value), map(low_bits, dst[1:2]))
     out = zeros(UInt8, 2n + 1)
     @test encode_prefix!(MemoryView(out), dst[1:2], BigEndian()) == (2, 2n)
     @test out[1:2n] == data[1:2n]
     io = ChunkedReader([[b] for b in data])
-    @test load_prefix!(io, dst, BigEndian()) == (2, 2n)
+    @test is_failure(load_prefix!(io, dst, BigEndian()), 2, 2n, n == 1 ? EndOfInput : Truncated)
     @test is_err(try_load(io, T, BigEndian()), n == 1 ? EndOfInput : Truncated)
     w = VecWriter()
     @test store(w, x, LittleEndian()) == n
@@ -208,7 +208,7 @@ end
     # Invalid bits
     @test is_err(try_decode(MemoryView([0x00, 0x00, 0x80]), S24, LittleEndian()), InvalidData)
     @test is_err(try_decode(MemoryView([0x80, 0x00, 0x00]), S24, BigEndian()), InvalidData)
-    @test decode_prefix!(MemoryView(Vector{S24}(undef, 3)), MemoryView([0x00, 0x00, 0x01, 0x00, 0x00, 0x80]), LittleEndian()) == (1, 3)
+    @test is_failure(decode_prefix!(MemoryView(Vector{S24}(undef, 3)), MemoryView([0x00, 0x00, 0x01, 0x00, 0x00, 0x80]), LittleEndian()), 1, 3, InvalidData)
     # ValidatedBits types wider than any integer
     test_odd_bits(S144, UInt8[1:17; 0x7f], reinterpret(UInt128, UInt8.(1:16))[1])
     @test is_err(try_decode(MemoryView([zeros(UInt8, 17); 0x80]), S144, LittleEndian()), InvalidData)
@@ -247,6 +247,6 @@ HAS_NARROW && @testset "Primitive types narrower than whole bytes" begin
     @test store(w, U29(0x1fffffff), BigEndian()) == 4
     @test w.vec == [0x1f, 0xff, 0xff, 0xff]
     dst = Vector{U29}(undef, 3)
-    @test decode_prefix!(MemoryView(dst), MemoryView([0x00, 0x00, 0x00, 0x05, 0x00, 0x00, 0x00, 0x07, 0xff]), BigEndian()) == (2, 8)
+    @test is_failure(decode_prefix!(MemoryView(dst), MemoryView([0x00, 0x00, 0x00, 0x05, 0x00, 0x00, 0x00, 0x07, 0xff]), BigEndian()), 2, 8, Truncated)
     @test UInt32.(dst[1:2]) == [5, 7]
 end
