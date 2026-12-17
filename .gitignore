@@ -28,3 +28,5 @@ Manifest.toml
 *.code-workspace
 
 LocalPreferences.toml
+
+/experiments/

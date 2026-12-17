@@ -245,10 +245,8 @@ The error kind is:
 * `InvalidValue` if `x` can't be encoded with `enc`. Then the error may have a payload
   that tells why, see [`EncodeError`](@ref).
 
-On error, the bytes from `i` up to [`max_encoded_size(T, enc)`](@ref max_encoded_size)
-bytes later, but not beyond the end of `mem`, may have been written, and their contents
-are unspecified. For `InsufficientSpace`, these are the bytes that a successful encoding
-would have covered.
+On error, up to [`max_output_size(T, enc)`](@ref max_output_size) bytes starting
+at `i`, within `mem`, may have been written. Their contents are unspecified.
 
 On success, only the bytes of the encoding are written, no extra bytes.
 
@@ -291,7 +289,7 @@ Like [`try_encode!`](@ref), but throw instead of returning an [`EncodeError`](@r
 As for `try_encode!`, if both apply, either may be thrown.
 
 `i` must be in `1:length(mem)+1`. With `@inbounds`, also guarantee that at least
-[`max_encoded_size(T, enc)`](@ref max_encoded_size) bytes remain from `i` if the size is bounded.
+[`max_output_size(T, enc)`](@ref max_output_size) bytes remain from `i` if the size is bounded.
 
 # Examples
 ```jldoctest

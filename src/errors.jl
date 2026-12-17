@@ -206,13 +206,13 @@ module EncodeErrorKinds
     Current kinds:
     ### [`EncodeErrorKinds.InsufficientSpace`](@ref)
     The memory to encode into is too short for the encoding of the value.
-    Nothing has been written. Only returned by [`try_encode!`](@ref Inscription.try_encode!):
+    The codec may have written a partial value. Only returned by [`try_encode!`](@ref Inscription.try_encode!):
     [`encode!`](@ref Inscription.encode!) throws a `LightBoundsError` instead.
 
     ### [`EncodeErrorKinds.InvalidValue`](@ref)
     The value can't be encoded with the encoding, for example a `Char` that is not in
     an 8-bit character set. Bytes up to the value's
-    [`max_encoded_size`](@ref Inscription.max_encoded_size) may have been written.
+    [`max_output_size`](@ref Inscription.max_output_size) may have been written.
     Never returned or thrown for types that are [`RawBits`](@ref Inscription.RawBits)
     or [`ValidatedBits`](@ref Inscription.ValidatedBits).
     """
@@ -340,8 +340,8 @@ output is too short, and returned by the codec with [`@?`](@ref). See
 [`DecodeInput`](@ref) and [`EncodeOutput`](@ref). A codec does not construct it itself.
 
 When decoding, `TooShort` may also mean that more bytes are needed to decide the result
-than are available yet. A codec never returns it when its input or output has [`max_encoded_size`](@ref)
-bytes.
+than are available yet. A codec never returns it when given [`max_encoded_size`](@ref)
+bytes of input or [`max_output_size`](@ref) bytes of output.
 
 See also: [`Invalid`](@ref)
 """

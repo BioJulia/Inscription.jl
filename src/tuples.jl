@@ -44,6 +44,9 @@ for E in (LittleEndian, BigEndian)
         @inline function codec_max_encoded_size(::Type{T}, enc::$E) where {T <: Tuple}
             return as_val(tuple_max_encoded_size(T, enc))
         end
+        @inline function codec_max_output_size(::Type{T}, enc::$E) where {T <: Tuple}
+            return as_val(tuple_max_output_size(T, enc))
+        end
         @inline function codec_try_decode(input::DecodeInput, ::Type{T}, enc::$E) where {T <: Tuple}
             return tuple_try_decode(input, T, enc)
         end
@@ -76,6 +79,10 @@ end
 
 @generated function tuple_max_encoded_size(::Type{T}, enc::Endianness) where {T}
     return tuple_body(T, Fs -> (:(add_sizes($((:(max_encoded_size($F, enc)) for F in Fs)...))),))
+end
+
+@generated function tuple_max_output_size(::Type{T}, enc::Endianness) where {T}
+    return tuple_body(T, Fs -> (:(add_sizes($((:(max_output_size($F, enc)) for F in Fs)...))),))
 end
 
 @generated function tuple_decode_invalid_type(::Type{T}, enc::Endianness) where {T}

@@ -62,7 +62,8 @@ Header((0x00, 0x01), 0x02, 0x03, 0x07060504, 0x08, 0x09, 0x0b0a)
 
 Only use `@inbounds` on throwing scalar memory operations after proving that
 the starting index is valid and enough bytes remain for
-[`max_encoded_size`](@ref). For an unbounded encoding the caller must still
+[`max_encoded_size`](@ref) when decoding or [`max_output_size`](@ref) when encoding.
+If the relevant bound is unbounded, the caller must still
 guarantee a valid starting index. Scalar `try_` functions and BufferIO
 operations retain their checks.
 

@@ -4,6 +4,9 @@
 Upper bound on the number of bytes of any encoding of a value of type `T` with `enc`,
 or [`Unbounded()`](@ref Unbounded) if there is none.
 
+This bound includes decoder lookahead and is also sufficient for encoding.
+For a potentially smaller bound when writing, see [`max_output_size`](@ref).
+
 This function calls [`codec_max_encoded_size`](@ref) internally.
 Do not add methods to this function. Implement a codec instead, see [`Encoding`](@ref).
 
@@ -17,26 +20,49 @@ julia> max_encoded_size(Char, UTF8())
 ```
 """
 @inline function max_encoded_size(::Type{T}, enc::Encoding)::Union{Int, Unbounded} where {T}
+    return codec_size(codec_max_encoded_size, T, enc)
+end
+
+"""
+    max_output_size(::Type{T}, enc::Encoding)::Union{Int, Unbounded}
+
+Number of bytes sufficient to encode any `T` with `enc`, including temporary space,
+or [`Unbounded()`](@ref Unbounded) if there is no bound. A particular value may need
+less space. Use this bound for [`encode!`](@ref) with `@inbounds`.
+
+Defaults to [`max_encoded_size`](@ref). A codec can specify a smaller bound with
+[`codec_max_output_size`](@ref). Proxies inherit their proxy type's bound and
+tuples sum their elements' bounds. Do not add methods to this function.
+"""
+@inline function max_output_size(::Type{T}, enc::Encoding)::Union{Int, Unbounded} where {T}
+    return codec_size(codec_max_output_size, T, enc)
+end
+
+@inline function codec_size(f::F, ::Type{T}, enc::Encoding) where {F, T}
     scheme = codec_kind(T, enc)
     return if scheme isa BitsScheme
         bits_encoded_size(T)
     elseif scheme isa Proxy
-        max_encoded_size(proxy_type(scheme), enc)
+        codec_size(f, proxy_type(scheme), enc)
     else
-        val_size(codec_max_encoded_size(T, enc), T, enc)
+        val_size(f, f(T, enc), T, enc)
     end
 end
 
-# The size in the `Val` returned by `codec_max_encoded_size`. It is checked here, and the
-# check is constant-folded.
-@inline function val_size(::Val{N}, ::Type{T}, enc::Encoding)::Int where {N, T}
-    N isa Int && N ≥ 1 || throw_max_size_error(T, enc, N)
+@inline function holds_output(len::Int, ::Type{T}, enc::Encoding) where {T}
+    N = max_output_size(T, enc)
+    return N isa Int && len ≥ N
+end
+
+# Validate either size trait before using it as a static bound. The check constant-folds.
+@inline function val_size(f, ::Val{N}, ::Type{T}, enc::Encoding)::Int where {N, T}
+    N isa Int && N ≥ 1 || throw_max_size_error(f, T, enc, N)
     return N
 end
 
-@inline val_size(x::Unbounded, ::Type, ::Encoding) = x
-val_size(::NoCodec, ::Type{T}, enc::Encoding) where {T} = throw_no_codec_error(T, enc)
-val_size(x, ::Type{T}, enc::Encoding) where {T} = throw_max_size_error(T, enc, x)
+@inline val_size(f, x::Unbounded, ::Type, ::Encoding) = x
+val_size(f, ::NoCodec, ::Type{T}, enc::Encoding) where {T} = throw_no_codec_error(T, enc)
+val_size(f, x, ::Type{T}, enc::Encoding) where {T} = throw_max_size_error(f, T, enc, x)
 
 @noinline function throw_no_codec_error(::Type{T}, enc::Encoding) where {T}
     throw(
@@ -54,9 +80,9 @@ end
     return N isa Int && len ≥ N
 end
 
-@noinline function throw_max_size_error(::Type{T}, enc::Encoding, x) where {T}
+@noinline function throw_max_size_error(f, ::Type{T}, enc::Encoding, x) where {T}
     return error(
-        "`codec_max_encoded_size` for `$T` with `$enc` broke its contract: it must return " *
+        "`$(nameof(f))` for `$T` with `$enc` broke its contract: it must return " *
             "`Val(n)` for a positive `n::Int`, or `Unbounded()`, but returned the size `$(repr(x))`"
     )
 end
@@ -68,17 +94,29 @@ Extension point of a hand-written codec for the value type `T` and the concrete 
 type `E`, see [`Encoding`](@ref). Never call it directly; call
 [`max_encoded_size`](@ref).
 
-Return `Val(N)`, where `N::Int` is the maximum number of bytes of any encoding of a `T`.
-`N` must be positive, since every encoding takes at least one byte. It must be a
-constant, since codecs are compiled for inputs and outputs of `N` bytes, see
-[`DecodeInput`](@ref). If the encodings have no maximal size, return
-[`Unbounded()`](@ref Unbounded).
+Return `Val(N)`, where `N` is a positive constant `Int` sufficient for both decoding
+and encoding any `T`. Include all lookahead, writes and reservations. The input of
+[`codec_try_decode`](@ref) ends after `N` bytes even if more bytes follow.
+Return [`Unbounded()`](@ref Unbounded) if there is no such bound.
 
-Storing into `AbstractBufWriter` buffers this many bytes before encoding.
-The input of [`codec_try_decode`](@ref) ends after this many bytes, also if more
-bytes follow.
+If encoding needs less space, also implement [`codec_max_output_size`](@ref).
 """
 codec_max_encoded_size(::Type, ::Encoding) = NoCodec()
+
+"""
+    codec_max_output_size(::Type{T}, ::E)::Union{Val{N}, Unbounded}
+
+Optional extension point for a manual codec. Defaults to [`codec_max_encoded_size`](@ref).
+Return `Val(N)` for a positive constant `N::Int` no larger than the common bound.
+Include every write and reservation, including temporary space and failed attempts.
+The encoder must never return [`TooShort`](@ref) when given `N` bytes.
+
+For example, a decimal `UInt32` codec can return `Val(10)` here while accepting
+arbitrarily many leading zeros on input. This bound does not limit decoding.
+Call [`max_output_size`](@ref) to query it.
+"""
+codec_max_output_size(T::Type, enc::Encoding) = codec_max_encoded_size(T, enc)
+
 
 """
     codec_try_decode(
@@ -197,8 +235,11 @@ mem
 On success, the returned byte count `n` must be positive, and the codec must not
 write to any bytes of `output` after the first `n` bytes.
 
-On failure, this function must write to at most the first `max_encoded_size(T, enc)` bytes
+On failure, this function must write to at most the first `max_output_size(T, enc)` bytes
 of `output`. If that is `Unbounded()`, this function may write to any byte of the output.
+
+A writer may call the codec again with a larger buffer after `TooShort`.
+Each attempt must start from scratch and may encounter bytes written by earlier attempts.
 
 ## Writing to `output`
 To write to `output`, use [`reserve_bytes`](@ref) or [`encode_field`](@ref). These may return
@@ -260,8 +301,8 @@ end
 
 # Whether the byte count `n` returned by a codec for memory of length `len` is in
 # `1:len`. A count above `len` would make callers read or consume bytes beyond the
-# memory. Since the input or output ends after `max_encoded_size` bytes, this also checks
-# that `n` is at most that. A count of zero would make loops that decode or encode until
+# memory. Since each view ends at its respective bound, this also checks
+# that `n` is at most that bound. A count of zero would make loops that decode or encode until
 # the end of the data never end. One comparison checks both bounds.
 @inline valid_count(n::Int, len::Int) = ((n - 1) % UInt) < (len % UInt)
 
@@ -275,9 +316,10 @@ end
 end
 
 @noinline function throw_too_short_error(f, ::Type{T}, enc::Encoding) where {T}
+    bound = f === codec_try_encode! ? max_output_size : max_encoded_size
     return error(
         "`$(nameof(f))` for `$T` with `$enc` broke its contract: it returned `TooShort` " *
-            "although it was given `max_encoded_size` bytes"
+            "although it was given `$(nameof(bound))` bytes"
     )
 end
 

@@ -8,7 +8,7 @@
         @boundscheck check_start_index(mem, i)
         # As in `try_decode_sized`, make the suffix after its length is checked. If `mem` has
         # no room, the codec must still run, since it may return `Invalid`.
-        result = if holds_any(length(mem) - i + 1, T, enc)
+        result = if holds_output(length(mem) - i + 1, T, enc)
             encode_full(nonempty_suffix(mem, i), x, enc)
         else
             encode_short(unsafe_suffix(mem, i), x, enc)
@@ -29,7 +29,7 @@ end
 # Encode `x` at the start of `mem`, the counterpart of `decode_start`
 @inline function encode_start(mem::MutableMemoryView{UInt8}, x::T, enc::Encoding)::Union{Int, TooShort, Invalid} where {T}
     if !(codec_kind(T, enc) isa BitsScheme)
-        holds_any(length(mem), T, enc) && return encode_full(mem, x, enc)
+        holds_output(length(mem), T, enc) && return encode_full(mem, x, enc)
         return encode_short(mem, x, enc)
     end
     n = bits_encoded_size(T)
@@ -39,9 +39,9 @@ end
 end
 
 # The fast path: encode with a codec into `mem`, which must hold at least
-# `max_encoded_size(T, enc)` bytes, see `decode_full`.
+# `max_output_size(T, enc)` bytes, see `decode_full`.
 @inline function encode_full(mem::MutableMemoryView{UInt8}, x::T, enc::Encoding)::Union{Int, Invalid} where {T}
-    L = max_encoded_size(T, enc)
+    L = max_output_size(T, enc)
     output = EncodeOutput{L}(@inbounds(MemoryViews.truncate(mem, L)))
     result = call_codec_try_encode!(output, x, enc)
     result isa TooShort && throw_too_short_error(codec_try_encode!, T, enc)
@@ -115,7 +115,7 @@ String(mem[1:n])
 ```
 """
 @inline function encode_field(output::EncodeOutput{L}, x::T, enc::Encoding) where {L, T}
-    N = max_encoded_size(T, enc)
+    N = max_output_size(T, enc)
     mem = output.mem
     if N isa Int && (L ≥ N || length(mem) ≥ N)
         n = if codec_kind(T, enc) isa BitsScheme

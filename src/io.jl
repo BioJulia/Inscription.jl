@@ -230,13 +230,11 @@ Store `x` into `io` with the encoding `enc`, and return the number of bytes writ
 If `x` can't be encoded with `enc`, return an [`EncodeError`](@ref) of kind
 `InvalidValue`, and consume nothing.
 
-Throw an `IOError` of kind `BufferTooShort` if `io` can't provide a buffer of
-[`max_encoded_size(typeof(x), enc)`](@ref max_encoded_size) bytes, or, for
-[`Unbounded`](@ref) types, of the size of the encoding, either because it is
-full, or because its buffer can't grow large enough. Writers that can always grow, such
-as those returned by `BufferIO.expandable`, never throw this. Like the buffer capacity
-of a reader for [`try_load`](@ref), this is a property of how `io` was constructed, not
-of `x`, so it is thrown rather than returned.
+Throw an `IOError` of kind `BufferTooShort` if the writer cannot supply the space
+requested by the codec, including temporary space. A shorter encoding may fit even
+when the writer cannot provide [`max_output_size`](@ref) bytes. An `Invalid` result
+is final. If the codec first needs more space to decide, a capacity error can occur
+before it detects an invalid value.
 If `try_store` throws, nothing has been consumed.
 
 When `x` can't be encoded, bytes of the buffer of `io` after the consumed bytes may have
@@ -259,14 +257,15 @@ julia> io.vec
 ```
 """
 @inline function try_store(io::AbstractBufWriter, x::T, enc::Encoding)::Union{Int, EncodeError} where {T}
-    max_encoded_size(T, enc) isa Unbounded && return store_unbounded(io, x, enc)
+    max_output_size(T, enc) isa Unbounded && return store_retry(io, x, enc)
     buffer = get_buffer(io)::MutableMemoryView{UInt8}
-    max_size = max_encoded_size(T, enc)
+    max_size = max_output_size(T, enc)
     if length(buffer) < max_size
+        codec_kind(T, enc) isa BitsScheme || return store_retry(io, x, enc)
         # `@noinline` also applies to calls in the arguments, so there must be none
         buffer = @noinline write_buffer(io, max_size)
     end
-    # The buffer holds at least `max_encoded_size` bytes, so the only error is that `x`
+    # The buffer holds at least `max_output_size` bytes, so the only error is that `x`
     # can't be encoded, also by the contract of `codec_try_encode!`.
     # Calls `_try_encode!` directly, so that `@inbounds` reaches its checks.
     n = @inbounds _try_encode!(buffer, 1, x, enc)
@@ -298,14 +297,14 @@ julia> io.vec
 ```
 """
 @inline function store(io::AbstractBufWriter, x::T, enc::Encoding)::Int where {T}
-    # Only the fast path, where the buffer holds at least `max_encoded_size` bytes, is
+    # Only the fast path, where the buffer holds at least `max_output_size` bytes, is
     # inlined. The slow path, including its error, is handled by an outlined function that
     # returns the final result, so the caller's code has no error branch after the call.
     # This is faster, and the code smaller, than implementing `store` with `try_store`.
     # Doing the same for `try_store`, or the load functions, made them slower.
     buffer = get_buffer(io)::MutableMemoryView{UInt8}
-    max_encoded_size(T, enc) isa Unbounded && return @noinline store_slow(io, x, enc)
-    length(buffer) < max_encoded_size(T, enc) && return @noinline store_slow(io, x, enc)
+    max_output_size(T, enc) isa Unbounded && return @noinline store_slow(io, x, enc)
+    length(buffer) < max_output_size(T, enc) && return @noinline store_slow(io, x, enc)
     # Calls `_try_encode!` directly, so that `@inbounds` reaches its checks, see `try_store`
     n = @inbounds _try_encode!(buffer, 1, x, enc)
     n isa EncodeError && throw_encode_error(n)
@@ -313,22 +312,30 @@ julia> io.vec
     return n
 end
 
-# `try_store` of unbounded types. Encode into the buffer, and grow it until there is room.
-@noinline function store_unbounded(io::AbstractBufWriter, x::T, enc::Encoding)::Union{Int, EncodeError} where {T}
+# Retry from the beginning. Only a successful attempt commits bytes.
+@noinline function store_retry(io::AbstractBufWriter, x::T, enc::Encoding)::Union{Int, EncodeError} where {T}
+    n = encode_retry(io, x, enc)
+    n isa EncodeError && return n
+    @inbounds consume(io, n)
+    return n
+end
+
+# Leave the first value uncommitted so a bulk write can finish the chunk.
+@inline function encode_retry(io::AbstractBufWriter, x::T, enc::Encoding) where {T}
     buffer = get_buffer(io)::MutableMemoryView{UInt8}
+    limit = max_output_size(T, enc)
     while true
-        result = encode_short(buffer, x, enc)
+        result = encode_start(buffer, x, enc)
         result isa Invalid && return encode_error(T, enc, result)
-        if result isa Int
-            @inbounds consume(io, result)
-            return result
-        end
+        result isa Int && return result
         # A codec that breaks its contract may ask for no more bytes than the buffer has
         needed = max(result.needed, length(buffer) + 1)
         # Growing doesn't wait for anything, so at least double the buffer, such that the
         # encodings of all attempts take linear time. A writer with a limited buffer may
         # have room for `needed` bytes, but not for twice the buffer.
         is_expandable(typeof(io)) && (needed = max(needed, 2 * length(buffer)))
+        # At the limit encode_start uses encode_full, which rejects TooShort.
+        limit isa Int && (needed = min(needed, limit))
         buffer = write_buffer(io, needed)
     end
     return

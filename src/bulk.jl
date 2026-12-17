@@ -169,7 +169,7 @@ The argument `dst` is converted to `MutableMemoryView{UInt8}`, and `src` to
 `ImmutableMemoryView{T}`. These two arrays may not alias (overlap in memory).
 
 On failure, only the first `result.bytes` bytes belong to completed elements.
-The failed attempt may have changed up to [`max_encoded_size(T, enc)`](@ref max_encoded_size)
+The failed attempt may have changed up to [`max_output_size(T, enc)`](@ref max_output_size)
 additional bytes within `dst`.
 
 See also: [`decode_prefix!`](@ref), [`store_prefix`](@ref)
@@ -248,7 +248,7 @@ If an element can't be encoded, throw an exception:
 If encode_all! throws, the elements before the failing one have been encoded
 into the start of `dst`.
 Then, the contents of up to
-[`max_encoded_size`(T, enc)](@ref max_encoded_size) bytes from where the failing element
+[`max_output_size`(T, enc)](@ref max_output_size) bytes from where the failing element
 would start, but not past the end of `dst`, are unspecified.
 
 See also: [`decode_all!`](@ref), [`store_all`](@ref)
@@ -484,10 +484,11 @@ function _store_chunk(
         io::AbstractBufWriter, src::MemoryView{T}, enc::Encoding
     ) where {T}
     isempty(src) && return (0, 0)
-    max_encoded_size(T, enc) isa Unbounded && return store_chunk_unbounded(io, src, enc)
+    max_output_size(T, enc) isa Unbounded && return store_chunk_short(io, src, enc)
     buffer = get_buffer(io)::MutableMemoryView{UInt8}
-    max_size = max_encoded_size(T, enc)
+    max_size = max_output_size(T, enc)
     if length(buffer) < max_size
+        codec_kind(T, enc) isa BitsScheme || return store_chunk_short(io, src, enc)
         # `@noinline` also applies to calls in the arguments, so there must be none
         buffer = @noinline write_buffer(io, max_size)
     end
@@ -499,13 +500,14 @@ function _store_chunk(
 end
 
 # Grow only if the first encoding needs more space. Invalid is final.
-function store_chunk_unbounded(io::AbstractBufWriter, src::MemoryView, enc::Encoding)
+function store_chunk_short(io::AbstractBufWriter, src::MemoryView, enc::Encoding)
+    n = encode_retry(io, (@inbounds src[1]), enc)
+    n isa EncodeError && return BulkFailure(0, 0, n)
     buffer = get_buffer(io)::MutableMemoryView{UInt8}
-    result = encode_elements!(buffer, src, enc, false)
-    if !(result isa BulkFailure) && iszero(result[1])
-        n = store_unbounded(io, (@inbounds src[1]), enc)
-        return n isa EncodeError ? BulkFailure(0, 0, n) : (1, n)
-    end
+    # Check the writer's newly supplied view before using the previous count.
+    rest = buffer[(n + 1):end]
+    tail = encode_elements!(rest, (@inbounds src[2:end]), enc, false)
+    result = advance(1, n, tail)
     @inbounds consume(io, bulk_bytes(result))
     return result
 end

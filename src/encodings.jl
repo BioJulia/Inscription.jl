@@ -120,7 +120,7 @@ not attempt to buffer the maximal size up front.
 Implemented as `codec_max_encoded_size(::Type{T}, ::SomeEncoding) = Unbounded()`,
 with the encoding typically being `Endianness`.
 
-Also returned by [`max_encoded_size`](@ref).
+Also returned by [`max_encoded_size`](@ref) and [`max_output_size`](@ref).
 
 See also: [`codec_max_encoded_size`](@ref).
 """

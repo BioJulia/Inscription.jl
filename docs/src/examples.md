@@ -200,11 +200,8 @@ struct ASCIIDecimal <: Encoding end
 
 Inscription.codec_decode_invalid_type(::Type{UInt32}, ::ASCIIDecimal) = ParseError
 
-function Inscription.codec_max_encoded_size(::Type{UInt32}, ::ASCIIDecimal)
-    # If the encoding had disallowed leading zeros, this could have been
-    # Val{10}(), the maximal length of UInt32 in decimal.
-    Inscription.Unbounded()
-end
+Inscription.codec_max_encoded_size(::Type{UInt32}, ::ASCIIDecimal) = Inscription.Unbounded()
+Inscription.codec_max_output_size(::Type{UInt32}, ::ASCIIDecimal) = Val(10)
 
 function Inscription.codec_try_decode(
         input::Inscription.DecodeInput,
@@ -245,7 +242,7 @@ end
 
 wtr = VecWriter()
 store(wtr, UInt32(123), ASCIIDecimal())
-rdr = CursorReader("00456 ")
+rdr = CursorReader("000000000000456 ")
 err = try_load(CursorReader("4294967296"), UInt32, ASCIIDecimal())
 (String(wtr.vec), load(rdr, UInt32, ASCIIDecimal()), err.payload)
 

@@ -215,8 +215,9 @@ result = load_chunk!(reader, dst, LittleEndian())
   Keep a separate copy if you need to restore them. Bulk source and destination
   arrays must not overlap.
 * **Exceptions.** Invalid indices and I/O failures can still throw from `try_`,
-  prefix and chunk operations. A bounded writer may need room for
-  [`max_encoded_size`](@ref) even when a particular value is shorter. See
+  prefix and chunk operations. A writer needs room for the space the codec
+  requests, including temporary space. For example, a one-byte buffer
+  suffices for ASCII with [`UTF8`](@ref). See
   [`try_store`](@ref) for buffering requirements.
 * **Validation.** Check [`UTF8`](@ref) semantics before assuming that every
   decoded character is valid. For custom types, check the

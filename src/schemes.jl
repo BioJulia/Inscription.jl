@@ -100,7 +100,9 @@ The fallback codec.
 To implement a `Manual` codec for type `T` over encoding `E`, you should implement:
 
 ```julia
-codec_max_encoded_size(::Type{T}, ::E)::Union{Val{N}, Unbounded()}
+codec_max_encoded_size(::Type{T}, ::E)::Union{Val{N}, Unbounded}
+# Optional when encoding needs less space
+codec_max_output_size(::Type{T}, ::E)::Union{Val{M}, Unbounded}
 
 # Only needed for decoding
 codec_try_decode(::DecodeInput, ::Type{T}, ::E)::Union{Tuple{T, Int}, Invalid, TooShort}
@@ -267,8 +269,7 @@ end
 
 # The codec of proxied types. It is called where a hand-written codec would be, so that
 # the proxy is decoded and encoded on the same fast and slow paths as its codec would be.
-# The input or output holds `max_encoded_size(P, enc)` bytes on the fast path, so the
-# proxy is decoded and encoded on its fast path too.
+# Both size bounds come from P, so the proxy uses its fast path too.
 
 # The payloads of both the proxy and the conversion are passed on, so the payload type of
 # T is the union of their types, see `decode_invalid_type`.

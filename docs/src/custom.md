@@ -115,12 +115,17 @@ on the type and encoding pair.
 | Method | When needed | Successful result |
 |:-------|:------------|:------------------|
 | [`Inscription.codec_max_encoded_size`](@ref) | Always | `Val(N)` for a positive constant byte bound or [`Inscription.Unbounded()`](@ref Inscription.Unbounded) |
+| [`Inscription.codec_max_output_size`](@ref) | Optional for writing | `Val(N)` for a tighter output bound |
 | [`Inscription.codec_try_decode`](@ref) | Reading | `(value, bytes_read)` |
 | [`Inscription.codec_try_encode!`](@ref) | Writing | `bytes_written` |
 
 For a bounded codec the decoder sees an end at byte `N` even if more bytes
 follow. Include any required lookahead when choosing the bound. A reader
 waits for the bytes the decoder actually requests.
+
+The same bound applies to writing by default. If a smaller bound suffices,
+include all reservations, even for temporary space or failed attempts, when
+choosing it. See the [decimal example](@ref decimal-example).
 
 * Read from [`Inscription.DecodeInput`](@ref) using [`Inscription.require_bytes`](@ref),
   [`Inscription.peek_byte`](@ref) or [`Inscription.decode_field`](@ref).
