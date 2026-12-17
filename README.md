@@ -42,7 +42,7 @@ u16s = zeros(UInt16, 50)
 # Load from an AbstractBufReader:
 rdr = CursorReader(data)
 u32 = load(rdr, UInt32, LE) # one value
-(n_u16s_loaded, _) = load_all!(rdr, u16s, LE) # many values
+(n_u16s_loaded, _) = load_prefix!(rdr, u16s, LE) # many values
 
 # Or, load from an array
 u32 = decode(data, UInt32, LE)
@@ -52,7 +52,7 @@ wtr = VecWriter()
 store(wtr, u32, LE)
 
 # Store into a byte array
-(n_u16s_written, _) = encode_all!(data, view(u16s, 1:n_u16s_loaded), LE)
+(n_u16s_written, _) = encode_prefix!(data, view(u16s, 1:n_u16s_loaded), LE)
 ```
 
 ## Comparison to other packages

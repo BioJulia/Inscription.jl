@@ -44,20 +44,20 @@ export Encoding,
     load_exact,
     try_store,
     store,
+    decode_prefix!,
     decode_all!,
-    decode_every!,
+    encode_prefix!,
     encode_all!,
-    encode_every!,
-    load_into!,
+    load_chunk!,
+    load_prefix!,
     load_all!,
-    load_every!,
-    store_into,
-    store_all,
-    store_every
+    store_chunk,
+    store_prefix,
+    store_all
+
+export RawBits, ValidatedBits
 
 public CodecScheme,
-    BitsLoadable,
-    BitsStorable,
     Manual,
     Proxy,
     codec_scheme,
@@ -87,6 +87,9 @@ public CodecScheme,
 include("encodings.jl")
 include("errors.jl")
 include("schemes.jl")
+include("codec.jl")
+include("input.jl")
+include("output.jl")
 include("interface.jl")
 include("bits.jl")
 include("utf8.jl")

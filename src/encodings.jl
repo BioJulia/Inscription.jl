@@ -7,7 +7,7 @@ and decoded from the encodings.
 
 Thus, reading and writing behaviour is governed by the pair `(T, enc::Encoding)`.
 Such an implementation over a pair is called a "codec".
-Inscription's functions like `load`, `store_all`, `decode_every`,
+Inscription's functions like `load`, `store_prefix`, `decode_all!`,
 etc. use the codecs as their inner kernel.
 
 Users are free to define their own `Encoding`s and implement codecs for them.
@@ -19,7 +19,7 @@ For example, encoding the `UInt32` `0x01020304` in `LittleEndian` encodes it
 to the following bytes `[0x04, 0x03, 0x02, 0x01]`.
 
 Codecs for Endian `Encoding`s can be automatically implemented by declaring the type
-[`BitsLoadable`](@ref) or [`BitsStorable`](@ref), and a type can be encoded as another
+[`RawBits`](@ref) or [`ValidatedBits`](@ref), and a type can be encoded as another
 type with any encoding by declaring a [`Proxy`](@ref). See [`CodecScheme`](@ref).
 
 See also: [`Endianness`](@ref), [`CodecScheme`](@ref)

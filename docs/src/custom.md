@@ -1,69 +1,85 @@
-# Implementing a codec for a custom type
-Instead of implementing optimized read and write methods for every combination of reading/writing function, I/O subtype, `Encoding`, and type,
-Inscription.jl abstracts this by asking you to implement one "codec" for each type/`Encoding` pair.
-Since most types only need one codec, this usually means one codec implementation per type to get a broad variety
-of encode, decode, load and store methods.
+# Choosing a codec
 
-## Encodings and codecs
-A type may be written in several different ways. For example, `0xa53b` may be written (in binary):
-* `3b a5` in little-endian binary
-* `a5 3b` in big-endian binary
-* `34 32 32 39 39` in ASCII decimal
-... and so on.
+A **codec** specifies how to read or write one type with one [`Encoding`](@ref).
+For example, the same `UInt32` can have a little-endian binary representation
+and a decimal text representation. Define a zero-sized subtype of `Encoding`
+when you need a new representation.
 
-This is modeled as zero-sized [`Encoding`](@ref) subtypes.
-Users may define arbitrary `Encoding`s and implement codecs for them.
+Extend Inscription through codecs. A codec works in memory, on BufferIO streams,
+in bulk operations and inside other codecs. Which public I/O functions call
+each other is an implementation detail.
 
-This API consists of three methods.
-`codec_max_encoded_size` is always needed, while `codec_try_decode` is only needed for decoding, and `codec_try_encode!` only for encoding.
-So, if values of a type are only ever read, the codec need not implement `codec_try_encode!`, and vice versa.
-See their docstrings for details (click them to go to their docstring in this documentation).
-* [`Inscription.codec_max_encoded_size`](@ref) gives the maximal size in bytes for the encoding of any instance of a type, as a `Val`, or [`Inscription.Unbounded`](@ref) if there is none, as for strings.
-* [`Inscription.codec_try_decode`](@ref) attempts to decode an instance of `T` from a [`Inscription.DecodeInput`](@ref).
-* [`Inscription.codec_try_encode!`](@ref) attempts to encode an instance of `T` into an [`Inscription.EncodeOutput`](@ref).
+## Pick the first applicable scheme
 
-When the bytes are not a valid encoding, `codec_try_decode` returns an [`Invalid`](@ref Inscription.Invalid), and
-when a value can't be encoded, `codec_try_encode!` does. Its payload may say why, e.g.
-`Invalid(Overflow)`, and is passed on in the [`DecodeError`](@ref) or [`EncodeError`](@ref)
-that the user gets. The payload types are declared with [`Inscription.codec_decode_invalid_type`](@ref) and
-[`Inscription.codec_encode_invalid_type`](@ref). They default to `Nothing`, so a codec without
-payloads returns `Invalid()`. Like `codec_try_decode` and `codec_try_encode!`, the first is
-only used for decoding, and the second only for encoding.
+| Representation | Scheme | Example |
+|:---------------|:-------|:--------|
+| Padding-free native layout up to byte order, every bit pattern valid | [`RawBits`](@ref) | [Binary header](@ref header-example) |
+| Same layout, some bit patterns need validation | [`ValidatedBits`](@ref) | [Even integer](@ref validated-example) |
+| Convertible to a type with an existing codec | [`Proxy`](@ref Inscription.Proxy) | [Padded struct](@ref proxy-example) |
+| Custom byte-level logic | [`Manual`](@ref Inscription.Manual) | [Hexadecimal](@ref hex-example), [decimal](@ref decimal-example) |
 
-`codec_try_decode` reads its input through [`Inscription.require_bytes`](@ref), [`Inscription.peek_byte`](@ref) and [`Inscription.decode_field`](@ref), and `codec_try_encode!` writes its output through [`Inscription.reserve_bytes`](@ref) and [`Inscription.encode_field`](@ref). When loading from an `AbstractBufReader`, these make the reader wait for exactly the bytes the codec reads, so a codec for a variable-length encoding, like `Char`'s `UTF8` encoding, doesn't make loading wait for the maximal number of bytes of any instance of `T`. When the input is known to hold the maximal number of bytes, as it usually is, the checks of these functions for constant sizes are compiled away. Code only against the abstract `DecodeInput` and `EncodeOutput`: a codec is compiled for several internal input and output types, and must not depend on which one it gets. In particular, its input may not have all bytes available yet. Reads may make more bytes available, which may invalidate views from earlier reads, and the codec may be run again on the same bytes. See [`Inscription.DecodeInput`](@ref).
+Choose a derived scheme by implementing [`Inscription.codec_scheme`](@ref).
+It defaults to `Manual()`. You can implement just the direction you need.
 
-## Deriving codecs automatically
-Instead of implementing a codec, a type can get one from its [`CodecScheme`](@ref Inscription.CodecScheme), by adding a method to
-[`Inscription.codec_scheme`](@ref Inscription.codec_scheme). It defaults to `Manual()`, which means the codec must be
-implemented manually, as described above.
+## Use the native layout
 
-### Bits types
-Two encodings are special: `LittleEndian` and `BigEndian` (together: [`Endianness`](@ref)) represent the "native" binary representation of an object.
+The bits schemes apply only to [`Endianness`](@ref) encodings. Each primitive
+field is byte-swapped when necessary. Both schemes allow bulk stores to copy
+dense arrays directly in native byte order. Prefer them over a proxy when
+their requirements hold.
 
-Not all objects must have [`Endianness`](@ref) encodings. For example, the `BigEndian` encoding of the Julia `Char` `'Ø'`
-would be `c3 98 00 00` (same as `reinterpret(UInt32, 'Ø')` in big endian), but it may not be prudent to expose the internal binary representation of Julia objects.
-Instead, Inscription.jl defines a `struct UTF8 <: Encoding end`, and defines the encoding of `'Ø'`
-under `UTF8` as `c3 98` (which is its representation in e.g. a Julia `String`).
+```jldoctest
+using Inscription
 
-For the endianness encodings, the codec may be derived from the bits of the type in memory:
+struct Point2D
+    x::Float64
+    y::Float64
+end
 
-* If `codec_scheme(T, e)` returns `BitsLoadable()`, the type may be loaded and stored via pointer loads or stores, or memcpy.
-* Else, if it returns `BitsStorable()`, it may be stored via pointer stores, but needs validation on loading, as not all bit patterns are valid.
+Inscription.codec_scheme(::Type{Point2D}, ::Endianness) = RawBits()
 
-This simplifies the common case for e.g. `UInt32` where the endianness encoding is simply writing its bits directly to memory (possibly byte-swapping, depending on the host CPU endianness).
+decode(zeros(UInt8, 16), Point2D, LittleEndian())
 
-### Proxies
-A type that can be converted to and from another type `P` with a codec can be encoded exactly as `P` is,
-with any encoding that `P` has a codec for, by declaring `codec_scheme` to be `Proxy{P}()`.
-Then, implement [`Inscription.try_to_proxy`](@ref Inscription.try_to_proxy), which is needed for encoding, and [`Inscription.try_from_proxy`](@ref Inscription.try_from_proxy), which is needed for decoding.
-A type that is only encoded, or only decoded, only needs the one method.
-Both may return an [`Invalid`](@ref Inscription.Invalid): `try_to_proxy` if the value can't be represented by the proxy,
-which makes encoding fail with `InvalidValue`, and `try_from_proxy` if the proxy is not a valid value,
-which makes decoding fail with `InvalidData`. The errors of decoding and encoding the proxy are passed on,
-so the payloads of a proxied type are those of `try_to_proxy` or `try_from_proxy`, and those of the proxy.
+# output
 
-For example, this struct has padding in memory, so it can't be `BitsLoadable`, but it can be encoded
-as a tuple, which has no padding in its encoding:
+Point2D(0.0, 0.0)
+```
+
+### Check the whole type
+
+Both bits schemes bypass constructors. Consider invariants involving multiple
+fields, such as a lower bound that must be less than an upper bound.
+
+* Use `RawBits` only if all fields recursively use `RawBits` and every combination is valid.
+* For `ValidatedBits`, each field must use `RawBits` or `ValidatedBits`.
+  Inscription checks the fields before calling [`Inscription.validate_bits`](@ref)
+  on the native-order bytes of the whole struct. Return `nothing` for valid bytes
+  and `Inscription.Invalid()` for an invalid representation.
+
+### Check the layout
+
+The type must be a nonempty bits type and pass [`Inscription.is_padding_free`](@ref).
+Inscription checks the strictest supported alignment, so a struct can be
+ineligible even if it has no padding on your machine.
+
+Consider this struct.
+
+```julia
+struct Foo
+    a::UInt32
+    b::Float16
+end
+```
+Its fields occupy six bytes. The strictest layout adds two bytes of trailing padding, ruling out both bits schemes.
+
+`Tuple`s are special-cased structs, and allow padding. Padding is ignored when encoding and decoding, i.e. the fields are written in order, without padding.
+
+## Reuse an existing codec
+
+Declare `Proxy{P}()` to encode a value through the codec for `P` with the same
+encoding. Implement [`Inscription.try_to_proxy`](@ref) for writing and
+[`Inscription.try_from_proxy`](@ref) for reading. Either conversion may return
+[`Inscription.Invalid`](@ref) if the value cannot be represented.
 
 ```jldoctest
 using Inscription: Inscription, Proxy, Endianness, LittleEndian, decode
@@ -87,152 +103,56 @@ record = decode([0x01, 0x02, 0x00, 0x00, 0x00], Record, LittleEndian())
 (0x01, 0x00000002)
 ```
 
-The encoding of a `Record` is then 5 bytes: the `kind`, followed by the `id`.
-A proxy compiles to the same code as its proxy type does, except that the bulk functions,
-such as [`decode_all!`](@ref), can't copy the memory of many values at once, as they can
-for `BitsLoadable` types.
+The tuple gives `Record` a five-byte representation. Errors from the tuple
+and the conversions propagate to the caller. A proxy converts each element
+individually during bulk operations.
 
-If no other way applies, the codec has to be manually implemented,
-as described above. That is always a valid option, also for types that are not bitstypes,
-and for types whose encodings have no maximal size.
+## Write a manual codec
 
-## [Overloading functions](@id overloading)
-A codec gives a type all the functions of Inscription.jl, and it can be nested in tuples, proxies and other codecs.
-But it isn't always the fastest option. For example, a codec reads a string that is terminated by some byte with
-[`Inscription.peek_byte`](@ref), one byte at a time, where e.g. `BufferIO.buffer_until` is much faster for long strings.
+Start with the [fixed-width example](@ref hex-example). Use ordinary methods
+on the type and encoding pair.
 
-In such cases, you may add methods for your type to the functions below, implemented directly with BufferIO and MemoryViews.
-The type must still have a codec. The method is an optimization, and must behave exactly like the function would without it.
-The other functions may or may not use the method.
+| Method | When needed | Successful result |
+|:-------|:------------|:------------------|
+| [`Inscription.codec_max_encoded_size`](@ref) | Always | `Val(N)` for a positive constant byte bound or [`Inscription.Unbounded()`](@ref Inscription.Unbounded) |
+| [`Inscription.codec_try_decode`](@ref) | Reading | `(value, bytes_read)` |
+| [`Inscription.codec_try_encode!`](@ref) | Writing | `bytes_written` |
 
-### Which functions use which
-| Method added to     | Also used by                                                        |
-|:------------------- |:------------------------------------------------------------------- |
-| `try_decode`        | `try_decode` without an index, `decode_every!`                      |
-| `try_decode_next`   |                                                                     |
-| `try_decode_exact`  | `try_decode_exact` without an index, `try_load_exact`, `load_exact` |
-| `decode`            | `decode` without an index                                           |
-| `decode_next`       |                                                                     |
-| `decode_exact`      | `decode_exact` without an index                                     |
-| `try_encode!`       | `try_encode!` without an index, `encode_every!`                     |
-| `encode!`           | `encode!` without an index                                          |
-| `try_load`          | `load`, `load_every!`                                               |
-| `try_load_exact`    | `load_exact`                                                        |
-| `try_store`         | `store`, `store_every`                                              |
-| `store`             |                                                                     |
-| `decode_all!`       | `decode_every!`                                                     |
-| `encode_all!`       | `encode_every!`, `store_into`                                       |
-| `load_into!`        | `load_all!`, `load_every!`                                          |
-| `store_into`        | `store_all`, `store_every`                                          |
+For a bounded codec the decoder sees an end at byte `N` even if more bytes
+follow. Include any required lookahead when choosing the bound. A reader
+waits for the bytes the decoder actually requests.
 
-Functions with arguments that are converted, such as a `Vector{UInt8}`, use the method of the function of the same name.
+* Read from [`Inscription.DecodeInput`](@ref) using [`Inscription.require_bytes`](@ref),
+  [`Inscription.peek_byte`](@ref) or [`Inscription.decode_field`](@ref).
+* Write to [`Inscription.EncodeOutput`](@ref) using [`Inscription.reserve_bytes`](@ref)
+  or [`Inscription.encode_field`](@ref).
+* Propagate `TooShort` with [`@?`](@ref). For a peek, `nothing` means the input
+  ended before that byte. `TooShort` can mean more bytes may arrive.
 
-### Signatures
-To avoid method ambiguities and methods that are not called for some arguments:
-* Let the types of the memory be `MemoryView{UInt8}` for bytes that are only read, and `MutableMemoryView{UInt8}` for bytes
-  that are written. Likewise, let the elements be `MemoryView{MyType}` and `MutableMemoryView{MyType}`.
-  Do not leave the argument untyped.
-* Let the type of indices and byte counts be `Integer`, not `Int`.
-* Let the type of IOs be `AbstractBufReader` or `AbstractBufWriter`.
-* Define the methods for a concrete type and a concrete encoding, at least one of which is defined in your package.
+### Report invalid data or values
 
-For example, for strings that are terminated by a zero byte, the codec reads one byte at a time,
-and the method of `try_load` finds the terminator with `buffer_until`:
+Return `Inscription.Invalid()` for a generic failure. To provide a reason, declare
+its type with [`Inscription.codec_decode_invalid_type`](@ref) or
+[`Inscription.codec_encode_invalid_type`](@ref) and return `Invalid(reason)`.
+The caller gets the reason in `err.payload`. See the [decimal example](@ref decimal-example).
 
-```jldoctest
-using Inscription, BufferIO
-using Inscription: DecodeInput, require_bytes, Unbounded
-using Inscription.DecodeErrorKinds: EndOfInput, Truncated
+For a manual codec that forwards field errors, include the child payload types
+in the parent declaration or translate the errors. Include `Nothing` if you
+also return `Invalid()`. Changing a child codec's declared payload type can
+affect callers that propagate its errors.
 
-struct CStr
-    s::String
-end
+## [Common codec pitfalls](@id codec-pitfalls)
 
-Inscription.codec_max_encoded_size(::Type{CStr}, ::LittleEndian) = Unbounded()
+* Bits schemes bypass constructors. Check the invariants of the complete value.
+* A successful codec must report a **positive** number of bytes. Exclude
+  lookahead from the count. Write only the reported bytes on success.
+* A read that reaches farther into the input can invalidate earlier views.
+  Reacquire views as needed and never return one from a decoder.
+* Inscription may retry a codec on the same bytes. Avoid side effects and
+  depend only on the documented input and output operations.
 
-function Inscription.codec_try_decode(input::DecodeInput, ::Type{CStr}, ::LittleEndian)
-    n = 1
-    while last(@? require_bytes(input, n)) != 0x00
-        n += 1
-    end
-    bytes = @? require_bytes(input, n)
-    return (CStr(String(bytes[1:(n - 1)])), n)
-end
+## Decision tree
 
-function Inscription.try_load(io::AbstractBufReader, ::Type{CStr}, ::LittleEndian)
-    buffer = buffer_until(io, 0x00)
-    # The buffer can't grow enough
-    buffer === nothing && throw(IOError(IOErrorKinds.BufferTooShort))
-    isempty(buffer) && return DecodeError(EndOfInput)
-    last(buffer) == 0x00 || return DecodeError(Truncated)
-    x = CStr(String(buffer[1:(end - 1)]))
-    consume(io, length(buffer))
-    return x
-end
-
-reader = CursorReader(b"abc\0de\0")
-(load(reader, CStr, LittleEndian()), load(reader, CStr, LittleEndian()))
-
-# output
-
-(CStr("abc"), CStr("de"))
-```
-
-### What the methods must do
-* Return what the docstring of the function says, also in the case of errors.
-* Load and store every element all-or-nothing: an element that fails consumes nothing from the IO.
-* `load_into!`, `store_into`, `decode_all!` and `encode_all!` must return zero elements only if the destination or source array is empty,
-  the IO is at EOF, or the next element fails. Otherwise, the functions that use them stop early.
-* Return the number of elements, and of bytes, that were actually processed. The counts that memory safety depends on are
-  checked, but other than that, they are trusted.
-
-## Visual guide
 ![Guide to implementing a codec](assets/types.svg)
 
-### Structs
-To be `BitsLoadable`, all fields of the struct must be `BitsLoadable`.
-Similarly, to be `BitsStorable`, all fields must be `BitsStorable` or `BitsLoadable` (which implies `BitsStorable`).
-
-#### Padding
-Padding is not allowed in derived codecs, because they present pitfalls for users.
-Because padding is platform-dependent, Inscription.jl uses a conservative algorithm for determining padding: It assumes the alignment of a primitive is equal to its size. A struct's alignment is the largest among its fields.
-
-So, for example, this struct:
-
-```julia
-struct Foo
-    a::UInt32
-    b::Float16
-end
-```
-cannot be `BitsLoadable` or `BitsStorable`, because it has `sizeof(Foo) == 8`, yet the sum of its field sizes is only 6. There are two bytes of padding at the end.
-
-`Tuple`s are special-cased structs, and allow padding. Padding is ignored when encoding and decoding, i.e. the fields are written in order, without padding.
-
-### Odd-sized primitives
-As of Julia 1.14, Julia supports primitive types with a bit size not a multiple of 8, such as a 20-bit primitive type. These are known as odd-sized primitives (OSP).
-Because such types are stored with padding, OSP cannot be `BitsLoadable` or `BitsStorable`.
-
-Furthermore, the abstractions of Inscription.jl only have the concept of reading or writing an integer number of bytes.
-There is no interface to read 20 bits (2 bytes and half of the next byte).
-
-Therefore, any manual codec for OSP types must read an integer number of bytes, unpacking the bits by hand. This may be done by loading a wider type and casting to OSP, as in the example below. Note that in this case we still load an integer number of bytes, since 2 × 20 bits = 40 bits = 5 bytes.
-
-```julia
-using Core.Intrinsics: trunc_int
-using BufferIO: AbstractBufReader, CursorReader, get_nonempty_buffer, consume
-using Inscription: decode, LittleEndian
-
-primitive type U20 20 end
-
-function load_two_u20(io::AbstractBufReader)
-    buffer = @something get_nonempty_buffer(io, 5) return nothing
-    a = decode(buffer, 1, UInt32, LittleEndian())
-    b = decode(buffer, 2, UInt32, LittleEndian())
-    consume(io, 5)
-    return (trunc_int(U20, a), trunc_int(U20, b >> 12))
-end
-
-load_two_u20(CursorReader([0x01, 0x02, 0x03, 0x04, 0x05]))
-# (U20(0x30201), U20(0x05040))
-```
+For representations that cross byte boundaries, see [packed fields](@ref packed-fields).

@@ -55,29 +55,29 @@ end
 # Primitive types of odd sizes. Since Julia 1.14, their size in memory is rounded up to a
 # power of two bytes, but they are encoded in the bytes their bits need.
 primitive type U24 24 end
-Inscription.codec_scheme(::Type{U24}, ::Endianness) = BitsLoadable()
+Inscription.codec_scheme(::Type{U24}, ::Endianness) = RawBits()
 primitive type U144 144 end
-Inscription.codec_scheme(::Type{U144}, ::Endianness) = BitsLoadable()
+Inscription.codec_scheme(::Type{U144}, ::Endianness) = RawBits()
 # The top bit must be zero
 primitive type S24 24 end
-Inscription.codec_scheme(::Type{S24}, ::Endianness) = BitsStorable()
+Inscription.codec_scheme(::Type{S24}, ::Endianness) = ValidatedBits()
 Inscription.validate_bits(::Type{S24}, bytes::NTuple{3, UInt8}) = as_unsigned(bytes) < 0x00800000 ? nothing : Invalid()
 # Wider than the largest unsigned integer. The top bit must be zero.
 primitive type S144 144 end
-Inscription.codec_scheme(::Type{S144}, ::Endianness) = BitsStorable()
+Inscription.codec_scheme(::Type{S144}, ::Endianness) = ValidatedBits()
 function Inscription.validate_bits(::Type{S144}, bytes::NTuple{18, UInt8})
     top = NATIVE_ENDIAN === LittleEndian() ? bytes[18] : bytes[1]
     return top < 0x80 ? nothing : Invalid()
 end
-# BitsStorable, but doesn't implement `validate_bits`
+# ValidatedBits, but doesn't implement `validate_bits`
 primitive type NoCheck16 16 end
-Inscription.codec_scheme(::Type{NoCheck16}, ::Endianness) = BitsStorable()
+Inscription.codec_scheme(::Type{NoCheck16}, ::Endianness) = ValidatedBits()
 
 # The trait can't be declared for types that are neither primitive types nor isbits structs
 struct Boxed
     x::Vector{UInt8}
 end
-Inscription.codec_scheme(::Type{Boxed}, ::Endianness) = BitsLoadable()
+Inscription.codec_scheme(::Type{Boxed}, ::Endianness) = RawBits()
 
 # The low 128 bits of a primitive value, as an integer
 function low_bits(x::T) where {T}
@@ -99,13 +99,13 @@ if HAS_NARROW
         # Bit widths that are not a multiple of 8 can't be encoded as their bits with a
         # byte order, since that would need padding bits
         primitive type U22 22 end
-        Inscription.codec_scheme(::Type{U22}, ::Endianness) = BitsLoadable()
+        Inscription.codec_scheme(::Type{U22}, ::Endianness) = RawBits()
         primitive type U5 5 end
-        Inscription.codec_scheme(::Type{U5}, ::Endianness) = BitsLoadable()
+        Inscription.codec_scheme(::Type{U5}, ::Endianness) = RawBits()
         primitive type U30 30 end
-        Inscription.codec_scheme(::Type{U30}, ::Endianness) = BitsLoadable()
+        Inscription.codec_scheme(::Type{U30}, ::Endianness) = RawBits()
         primitive type S12 12 end
-        Inscription.codec_scheme(::Type{S12}, ::Endianness) = BitsStorable()
+        Inscription.codec_scheme(::Type{S12}, ::Endianness) = ValidatedBits()
         Inscription.validate_bits(::Type{S12}, bytes::NTuple{2, UInt8}) = nothing
 
         # The design's example of a hand-written codec for a narrow type
@@ -274,21 +274,21 @@ struct Header
     flags::UInt8
     kind::UInt8
 end
-Inscription.codec_scheme(::Type{Header}, ::Endianness) = BitsLoadable()
+Inscription.codec_scheme(::Type{Header}, ::Endianness) = RawBits()
 struct Nested
     header::Header
     x::Float32
     y::Int16
     z::Int16
 end
-Inscription.codec_scheme(::Type{Nested}, ::Endianness) = BitsLoadable()
+Inscription.codec_scheme(::Type{Nested}, ::Endianness) = RawBits()
 # The fields are checked, and then that the fruit is `apple` unless `on`
 struct Flagged
     on::Bool
     other::UInt8
     fruit::Fruit
 end
-Inscription.codec_scheme(::Type{Flagged}, ::Endianness) = BitsStorable()
+Inscription.codec_scheme(::Type{Flagged}, ::Endianness) = ValidatedBits()
 function Inscription.validate_bits(::Type{Flagged}, bytes::NTuple{4, UInt8})
     x = reinterpret(Flagged, bytes)
     return x.on || x.fruit === apple ? nothing : Invalid()
@@ -297,31 +297,31 @@ struct Outer
     a::Flagged
     b::Flagged
 end
-Inscription.codec_scheme(::Type{Outer}, ::Endianness) = BitsStorable()
+Inscription.codec_scheme(::Type{Outer}, ::Endianness) = ValidatedBits()
 Inscription.validate_bits(::Type{Outer}, ::NTuple{8, UInt8}) = nothing
 # Types of size zero are rejected, also as fields
 struct Empty end
-Inscription.codec_scheme(::Type{Empty}, ::Endianness) = BitsLoadable()
+Inscription.codec_scheme(::Type{Empty}, ::Endianness) = RawBits()
 struct WithEmpty
     a::UInt32
     e::Empty
 end
-Inscription.codec_scheme(::Type{WithEmpty}, ::Endianness) = BitsLoadable()
+Inscription.codec_scheme(::Type{WithEmpty}, ::Endianness) = RawBits()
 
 # Structs that can't be bits types
 struct Padded
     a::UInt8
     b::UInt32
 end
-Inscription.codec_scheme(::Type{Padded}, ::Endianness) = BitsLoadable()
+Inscription.codec_scheme(::Type{Padded}, ::Endianness) = RawBits()
 struct LoadableWithBool
     a::Bool
 end
-Inscription.codec_scheme(::Type{LoadableWithBool}, ::Endianness) = BitsLoadable()
+Inscription.codec_scheme(::Type{LoadableWithBool}, ::Endianness) = RawBits()
 struct WithChar
     c::Char
 end
-Inscription.codec_scheme(::Type{WithChar}, ::Endianness) = BitsLoadable()
+Inscription.codec_scheme(::Type{WithChar}, ::Endianness) = RawBits()
 # Doesn't opt in
 struct Plain
     x::UInt32
@@ -329,44 +329,44 @@ end
 struct WithPlain
     p::Plain
 end
-Inscription.codec_scheme(::Type{WithPlain}, ::Endianness) = BitsLoadable()
+Inscription.codec_scheme(::Type{WithPlain}, ::Endianness) = RawBits()
 struct WithPadded
     p::Padded
 end
-Inscription.codec_scheme(::Type{WithPadded}, ::Endianness) = BitsLoadable()
+Inscription.codec_scheme(::Type{WithPadded}, ::Endianness) = RawBits()
 # Has padding on some platforms only: `b` follows 4 bytes, and is aligned to 8 on x86-64
 struct Misaligned
     a::UInt32
     b::UInt64
 end
-Inscription.codec_scheme(::Type{Misaligned}, ::Endianness) = BitsLoadable()
+Inscription.codec_scheme(::Type{Misaligned}, ::Endianness) = RawBits()
 # Its size, 12, is not a multiple of 8
 struct TrailingPadding
     a::UInt64
     b::UInt32
 end
-Inscription.codec_scheme(::Type{TrailingPadding}, ::Endianness) = BitsLoadable()
+Inscription.codec_scheme(::Type{TrailingPadding}, ::Endianness) = RawBits()
 # `h` follows 2 bytes, but contains a `UInt32`
 struct MisalignedNested
     a::UInt16
     h::Header
 end
-Inscription.codec_scheme(::Type{MisalignedNested}, ::Endianness) = BitsLoadable()
+Inscription.codec_scheme(::Type{MisalignedNested}, ::Endianness) = RawBits()
 # No padding on x86-64, where `U256` is aligned to 16 bytes, but a platform could align it
 # to 32 bytes, its size
 primitive type U256 256 end
-Inscription.codec_scheme(::Type{U256}, ::Endianness) = BitsLoadable()
+Inscription.codec_scheme(::Type{U256}, ::Endianness) = RawBits()
 struct WithU256
     a::UInt128
     b::U256
 end
-Inscription.codec_scheme(::Type{WithU256}, ::Endianness) = BitsLoadable()
+Inscription.codec_scheme(::Type{WithU256}, ::Endianness) = RawBits()
 # Widths that are not powers of two are rejected on every Julia version, also where the
 # bits of a `U24` fill its 3 bytes
 struct WithU24
     x::U24
 end
-Inscription.codec_scheme(::Type{WithU24}, ::Endianness) = BitsLoadable()
+Inscription.codec_scheme(::Type{WithU24}, ::Endianness) = RawBits()
 # Accepted: ordered from largest to smallest, or with a field for the padding
 struct Ordered
     b::UInt64
@@ -375,19 +375,19 @@ struct Ordered
     d::UInt8
     e::UInt8
 end
-Inscription.codec_scheme(::Type{Ordered}, ::Endianness) = BitsLoadable()
+Inscription.codec_scheme(::Type{Ordered}, ::Endianness) = RawBits()
 struct ExplicitPadding
     a::UInt32
     pad::UInt32
     b::UInt64
 end
-Inscription.codec_scheme(::Type{ExplicitPadding}, ::Endianness) = BitsLoadable()
+Inscription.codec_scheme(::Type{ExplicitPadding}, ::Endianness) = RawBits()
 struct WithU256Aligned
     b::U256
     a::UInt128
     c::UInt128
 end
-Inscription.codec_scheme(::Type{WithU256Aligned}, ::Endianness) = BitsLoadable()
+Inscription.codec_scheme(::Type{WithU256Aligned}, ::Endianness) = RawBits()
 
 # An even byte, with a hand-written codec for the byte orders, which rejects odd bytes
 # both ways
@@ -415,7 +415,7 @@ struct WithTuple
     t::NTuple{2, UInt16}
     x::UInt32
 end
-Inscription.codec_scheme(::Type{WithTuple}, ::Endianness) = BitsLoadable()
+Inscription.codec_scheme(::Type{WithTuple}, ::Endianness) = RawBits()
 
 # Proxied types
 # Valid only if `lo ≤ hi`, encoded as a tuple
@@ -501,12 +501,12 @@ Inscription.try_from_proxy(::Type{WrongProxy}, x::UInt16, ::Endianness) = WrongP
 struct WithProxied
     s::Span
 end
-Inscription.codec_scheme(::Type{WithProxied}, ::Endianness) = BitsLoadable()
+Inscription.codec_scheme(::Type{WithProxied}, ::Endianness) = RawBits()
 # Bits schemes are only for the byte orders
 struct BitsEverywhere
     x::UInt8
 end
-Inscription.codec_scheme(::Type{BitsEverywhere}, ::Encoding) = BitsLoadable()
+Inscription.codec_scheme(::Type{BitsEverywhere}, ::Encoding) = RawBits()
 
 # Tuples of each kind: bits types, and tuples encoded element by element, because they
 # have padding, an element type has a hand-written codec, or is a bits type that can't be
@@ -524,7 +524,7 @@ if HAS_NARROW
         struct WithNarrow
             x::U30
         end
-        Inscription.codec_scheme(::Type{WithNarrow}, ::Endianness) = BitsLoadable()
+        Inscription.codec_scheme(::Type{WithNarrow}, ::Endianness) = RawBits()
     end
 end
 
@@ -632,7 +632,7 @@ end
 # A bits type whose low bit must be set
 primitive type Odd16 16 end
 Odd16(x::UInt16) = reinterpret(Odd16, x)
-Inscription.codec_scheme(::Type{Odd16}, ::Endianness) = BitsStorable()
+Inscription.codec_scheme(::Type{Odd16}, ::Endianness) = ValidatedBits()
 Inscription.codec_decode_invalid_type(::Type{Odd16}, ::Endianness) = EvenBits
 function Inscription.validate_bits(::Type{Odd16}, bytes::NTuple{2, UInt8})
     raw = as_unsigned(bytes)
@@ -645,7 +645,7 @@ struct Tagged
     flag::Bool
     level::Level
 end
-Inscription.codec_scheme(::Type{Tagged}, ::Endianness) = BitsStorable()
+Inscription.codec_scheme(::Type{Tagged}, ::Endianness) = ValidatedBits()
 Inscription.codec_decode_invalid_type(::Type{Tagged}, ::Endianness) = TaggedError
 function Inscription.validate_bits(::Type{Tagged}, bytes::NTuple{4, UInt8})
     x = reinterpret(Tagged, bytes)
@@ -697,10 +697,10 @@ function Inscription.codec_try_decode(input::DecodeInput, ::Type{UInt8}, ::Bare)
 end
 # Primitive types whose `validate_bits` returns a payload of the wrong type, or a Bool
 primitive type WrongPayload8 8 end
-Inscription.codec_scheme(::Type{WrongPayload8}, ::Endianness) = BitsStorable()
+Inscription.codec_scheme(::Type{WrongPayload8}, ::Endianness) = ValidatedBits()
 Inscription.validate_bits(::Type{WrongPayload8}, bytes::NTuple{1, UInt8}) = iszero(bytes[1]) ? Invalid(1) : nothing
 primitive type BoolValidated8 8 end
-Inscription.codec_scheme(::Type{BoolValidated8}, ::Endianness) = BitsStorable()
+Inscription.codec_scheme(::Type{BoolValidated8}, ::Endianness) = ValidatedBits()
 Inscription.validate_bits(::Type{BoolValidated8}, bytes::NTuple{1, UInt8}) = !iszero(bytes[1])
 
 # The bytes `x` encodes to

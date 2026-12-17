@@ -35,31 +35,31 @@
     # Bulk functions stop at the value
     src = ['a', 'b', 'λ', 'c']
     buf = fill(0xaa, 6)
-    @test encode_all!(MemoryView(buf), MemoryView(src), Latin1()) == (2, 2)
+    @test encode_prefix!(MemoryView(buf), MemoryView(src), Latin1()) == (2, 2)
     @test buf[1:2] == [0x61, 0x62]
     @test try_encode!(MemoryView(buf), 3, src[3], Latin1()) == EncodeError(InvalidValue)
     for cap in (1, 2, 3, 100)
         sink = UInt8[]
         io = BoundedWriter(sink, cap)
-        @test_error EncodeError(InvalidValue) store_every(io, MemoryView(src), Latin1())
+        @test_error EncodeError(InvalidValue) store_all(io, MemoryView(src), Latin1())
         flush(io)
         @test sink == [0x61, 0x62]
     end
-    @test_error EncodeError(InvalidValue) store_every(VecWriter(), MemoryView(['λ']), Latin1())
+    @test_error EncodeError(InvalidValue) store_all(VecWriter(), MemoryView(['λ']), Latin1())
     for cap in (1, 2, 3, 100)
         sink = UInt8[]
         io = BoundedWriter(sink, cap)
-        @test store_all(io, MemoryView(src), Latin1()) == (2, 2)
-        @test store_all(io, MemoryView(src), Latin1()) == (2, 2)
+        @test store_prefix(io, MemoryView(src), Latin1()) == (2, 2)
+        @test store_prefix(io, MemoryView(src), Latin1()) == (2, 2)
         flush(io)
         @test sink == [0x61, 0x62, 0x61, 0x62]
     end
     io = VecWriter()
-    @test store_into(io, MemoryView(['λ']), Latin1()) == (0, 0)
-    @test store_all(io, MemoryView(['λ']), Latin1()) == (0, 0)
+    @test store_chunk(io, MemoryView(['λ']), Latin1()) == (0, 0)
+    @test store_prefix(io, MemoryView(['λ']), Latin1()) == (0, 0)
     @test isempty(io.vec)
     buf = fill(0xaa, 6)
-    @test_error EncodeError(InvalidValue) encode_every!(MemoryView(buf), MemoryView(src), Latin1())
+    @test_error EncodeError(InvalidValue) encode_all!(MemoryView(buf), MemoryView(src), Latin1())
     @test buf[1:2] == [0x61, 0x62]
 
     # A codec may write before it finds out that the value is invalid, but not beyond
@@ -89,7 +89,7 @@
 end
 
 @testset "Structs" begin
-    # BitsLoadable: the fields are in order, each in the byte order of the encoding
+    # RawBits: the fields are in order, each in the byte order of the encoding
     h = Header(0x01020304, 0x0506, 0x07, 0x08)
     @test max_encoded_size(Header, LittleEndian()) == max_encoded_size(Header, BigEndian()) == 8
     le = [0x04, 0x03, 0x02, 0x01, 0x06, 0x05, 0x07, 0x08]
@@ -120,20 +120,20 @@ end
     for e in (LittleEndian(), BigEndian())
         values = [Nested(Header(rand(UInt32), rand(UInt16), rand(UInt8), rand(UInt8)), rand(Float32), rand(Int16), rand(Int16)) for _ in 1:20]
         bytes = zeros(UInt8, 16 * 20 + 3)
-        @test encode_all!(MemoryView(bytes), MemoryView(values), e) == (20, 320)
+        @test encode_prefix!(MemoryView(bytes), MemoryView(values), e) == (20, 320)
         @test [decode(MemoryView(bytes), 16 * (i - 1) + 1, Nested, e) for i in 1:20] == values
         dst = Vector{Nested}(undef, 25)
-        @test decode_all!(MemoryView(dst), MemoryView(bytes), e) == (20, 320)
+        @test decode_prefix!(MemoryView(dst), MemoryView(bytes), e) == (20, 320)
         @test dst[1:20] == values
         dst = Vector{Nested}(undef, 25)
-        @test load_all!(ChunkedReader([bytes[i:min(i + 6, end)] for i in 1:7:length(bytes)]), MemoryView(dst), e) == (20, 320)
+        @test load_prefix!(ChunkedReader([bytes[i:min(i + 6, end)] for i in 1:7:length(bytes)]), MemoryView(dst), e) == (20, 320)
         @test dst[1:20] == values
         w = VecWriter()
-        @test store_every(w, MemoryView(values), e) == 320
+        @test store_all(w, MemoryView(values), e) == 320
         @test w.vec == bytes[1:320]
     end
 
-    # BitsStorable: the fields are checked, then the whole value
+    # ValidatedBits: the fields are checked, then the whole value
     @test try_decode_n(MemoryView([0x01, 0x00, 0x02, 0x03]), Flagged, BigEndian()) === (Flagged(true, 0x00, banana), 4)
     @test try_decode(MemoryView([0x00, 0x07, 0x01, 0x00]), Flagged, LittleEndian()) === Flagged(false, 0x07, apple)
     @test is_err(try_decode(MemoryView([0x02, 0x00, 0x00, 0x01]), Flagged, BigEndian()), InvalidData) # Bool
@@ -148,15 +148,15 @@ end
     @test decode(MemoryView([valid; valid]), Outer, BigEndian()) === Outer(Flagged(true, 0x00, banana), Flagged(true, 0x00, banana))
     @test is_err(try_decode(MemoryView([valid; breaks_invariant]), Outer, BigEndian()), InvalidData)
     @test is_err(try_decode(MemoryView([valid; [0x03, 0x00, 0x02, 0x03]]), Outer, BigEndian()), InvalidData)
-    @test decode_all!(MemoryView(Vector{Outer}(undef, 3)), MemoryView([valid; valid; valid; breaks_invariant]), BigEndian()) == (1, 8)
+    @test decode_prefix!(MemoryView(Vector{Outer}(undef, 3)), MemoryView([valid; valid; valid; breaks_invariant]), BigEndian()) == (1, 8)
 
     # Types of size zero are not supported, also by the bulk functions, which
     # divide by the size
     for e in (LittleEndian(), BigEndian())
         @test_throws ArgumentError encode!(MemoryView(UInt8[]), Empty(), e)
-        @test_throws ArgumentError encode_all!(MemoryView(UInt8[0x00]), MemoryView([Empty()]), e)
-        @test_throws ArgumentError store_every(VecWriter(), MemoryView([Empty()]), e)
-        @test_throws ArgumentError load_into!(CursorReader([0x00]), MemoryView([Empty()]), e)
+        @test_throws ArgumentError encode_prefix!(MemoryView(UInt8[0x00]), MemoryView([Empty()]), e)
+        @test_throws ArgumentError store_all(VecWriter(), MemoryView([Empty()]), e)
+        @test_throws ArgumentError load_chunk!(CursorReader([0x00]), MemoryView([Empty()]), e)
     end
 
     # Structs that can't be bits types
@@ -167,7 +167,7 @@ end
         )
         @test_throws ArgumentError max_encoded_size(T, LittleEndian())
         @test_throws ArgumentError try_decode(MemoryView(zeros(UInt8, 16)), T, BigEndian())
-        @test_throws ArgumentError decode_all!(MemoryView(Vector{T}(undef, 1)), MemoryView(zeros(UInt8, 16)), BigEndian())
+        @test_throws ArgumentError decode_prefix!(MemoryView(Vector{T}(undef, 1)), MemoryView(zeros(UInt8, 16)), BigEndian())
     end
     @test_throws ArgumentError encode!(MemoryView(zeros(UInt8, 8)), Padded(0x01, 0x02), LittleEndian())
     message(T) =
@@ -176,8 +176,8 @@ end
     catch e
         sprint(showerror, e)
     end
-    @test occursin("`Padded` has padding on some or all platforms, so it can't be `BitsLoadable`: its field `b` follows 1 bytes of other fields, which is not a multiple of 4, the size of its type `UInt32`", message(Padded))
-    @test occursin("`LoadableWithBool` is `BitsLoadable`, but its field `a` has the type `Bool`, which is `BitsStorable`", message(LoadableWithBool))
+    @test occursin("`Padded` has padding on some or all platforms, so it can't be `RawBits`: its field `b` follows 1 bytes of other fields, which is not a multiple of 4, the size of its type `UInt32`", message(Padded))
+    @test occursin("`LoadableWithBool` is `RawBits`, but its field `a` has the type `Bool`, which is `ValidatedBits`", message(LoadableWithBool))
     @test occursin("field `c` of `WithChar` has the type `Char`, whose `codec_scheme` with `LittleEndian()` is `Manual`", message(WithChar))
     @test occursin("field `p` of `WithPlain` has the type `Plain`", message(WithPlain))
     @test occursin("`Padded` has padding", message(WithPadded))
@@ -237,9 +237,9 @@ end
     # Bits types if the requirements of bits structs hold, else encoded element by element
     @test all(T -> !(codec_scheme(T, LittleEndian()) isa Manual), BITS_TUPLES)
     @test all(T -> codec_scheme(T, LittleEndian()) isa Manual, ELEMENTWISE_TUPLES)
-    @test codec_scheme(NTuple{2, UInt16}, LittleEndian()) === BitsLoadable()
-    @test codec_scheme(Tuple{Fruit, Bool, Small}, LittleEndian()) === BitsStorable()
-    @test codec_scheme(Tuple{Tuple{Small, Small}, Fruit}, LittleEndian()) === BitsStorable()
+    @test codec_scheme(NTuple{2, UInt16}, LittleEndian()) === RawBits()
+    @test codec_scheme(Tuple{Fruit, Bool, Small}, LittleEndian()) === ValidatedBits()
+    @test codec_scheme(Tuple{Tuple{Small, Small}, Fruit}, LittleEndian()) === ValidatedBits()
     # `Tuple{Fruit, Bool}` has padding at its end, so a tuple containing it can't be a bits type
     @test codec_scheme(Tuple{Tuple{Fruit, Bool}, Small, Small}, LittleEndian()) === Manual()
     @test codec_scheme(Tuple{Char, Char}, LittleEndian()) === Manual()
@@ -281,18 +281,18 @@ end
         xs = fill(x, 5)
         all_bytes = repeat(bytes, 5)
         buf = zeros(UInt8, length(all_bytes) + 1)
-        @test encode_all!(buf, xs, e) == (5, length(all_bytes))
+        @test encode_prefix!(buf, xs, e) == (5, length(all_bytes))
         @test buf[1:(end - 1)] == all_bytes
         # Limited by the input
         dst = Vector{T}(undef, 6)
-        @test decode_all!(dst, MemoryView(buf)[1:(end - 1)], e) == (5, length(all_bytes))
+        @test decode_prefix!(dst, MemoryView(buf)[1:(end - 1)], e) == (5, length(all_bytes))
         @test dst[1:5] == xs
         chunks = [all_bytes[i:min(i + 2, end)] for i in 1:3:length(all_bytes)]
         dst = Vector{T}(undef, 5)
-        @test load_all!(ChunkedReader(chunks), MemoryView(dst), e) == (5, length(all_bytes))
+        @test load_prefix!(ChunkedReader(chunks), MemoryView(dst), e) == (5, length(all_bytes))
         @test dst == xs
         w = VecWriter()
-        @test store_every(w, MemoryView(xs), e) == length(all_bytes)
+        @test store_all(w, MemoryView(xs), e) == length(all_bytes)
         @test w.vec == all_bytes
     end
 

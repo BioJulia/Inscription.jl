@@ -9,14 +9,14 @@ or [`LittleEndian`](@ref) the codec can be automatically implemented,
 because the codec is simply loading/storing with a pointer, and maybe byte swapping.
 For such a type `T`, users can declare:
 ```julia
-Inscription.codec_scheme(::Type{T}, ::Endianness) = Inscription.BitsLoadable()
+Inscription.codec_scheme(::Type{T}, ::Endianness) = Inscription.RawBits()
 ```
 And then the codec T/Endianness is automatically implemented.
 
 The fallback for `codec_scheme(T, E)` is [`Manual`](@ref). The current list of opt-in
 codec schemes beyond `Manual` are:
-* [`BitsLoadable`](@ref)
-* [`BitsStorable`](@ref)
+* [`RawBits`](@ref)
+* [`ValidatedBits`](@ref)
 * [`Proxy`](@ref)
 
 See extended help for which type / encoding pairs are eligible to opt into these
@@ -31,34 +31,34 @@ A program that only decodes a type need not implement the methods that are only 
 for encoding it, and vice versa. Attempting to encode or decode without the
 needed methods throws a `MethodError`.
 
-## `BitsLoadable`
+## `RawBits`
 This codec scheme means `T` is transparently read/writable using a pointer load/store.
-`BitsLoadable` must be declared for the [`Endianness`](@ref) encodings only.
-To implement `BitsLoadable`, type `T` needs nothing other than to define:
+`RawBits` must be declared for the [`Endianness`](@ref) encodings only.
+To implement `RawBits`, type `T` needs nothing other than to define:
 
 ```
-codec_scheme(::Type{T}, ::Endianness) = BitsLoadable()
+codec_scheme(::Type{T}, ::Endianness) = RawBits()
 ```
 
-A type `T` can be `BitsLoadable` if:
+A type `T` can be `RawBits` if:
 * `isbitstype(T)`,
 * `T` does not have size zero
-* If `T` is a struct, all its fields must be `BitsLoadable`
+* If `T` is a struct, all its fields must be `RawBits`
 * `T` must have no padding on any platform, i.e. [`is_padding_free(T)`](@ref is_padding_free)
   must be `true`.See [`is_padding_free(T)`](@ref is_padding_free) for details.
 * Its [`NATIVE_ENDIAN`](@ref) encoding is the same as its in-memory representation,
   i.e. for `x::T`, the encoding is exactly equal to `reinterpret(UInt8, [x])`.
 * Every bit pattern is a valid `T`.
 
-## `BitsStorable`
+## `ValidatedBits`
 This codec scheme means `T` is transparently writeable using a pointer store, and is readable using
 a pointer load, except not all bitpatterns are valid, and therefore the bits must be checked before instantiation.
-`BitsStorable` must be declared for the [`Endianness`](@ref) encodings only.
+`ValidatedBits` must be declared for the [`Endianness`](@ref) encodings only.
     
-To implement `BitsStorable`, type `T` needs to implement:
+To implement `ValidatedBits`, type `T` needs to implement:
 
 ```
-codec_scheme(::Type{T}, ::Endianness) = BitsStorable()
+codec_scheme(::Type{T}, ::Endianness) = ValidatedBits()
 
 # Only needed for decoding
 validate_bits(::Type{T}, ::NTuple{sizeof(T), UInt8})::Union{Nothing, Invalid} = ...
@@ -66,9 +66,9 @@ validate_bits(::Type{T}, ::NTuple{sizeof(T), UInt8})::Union{Nothing, Invalid} = 
 codec_decode_invalid_type(::Type{T}, ::Endianness) = ...
 ```
 
-`BitsStorable` has the same restrictions as `BitsLoadable`, except:
+`ValidatedBits` has the same restrictions as `RawBits`, except:
 * Not all bitpatterns need be valid
-* If it's a struct, all fields must only be recursively `BitsLoadable` OR `BitsStorable`.
+* If it's a struct, all fields must only be recursively `RawBits` OR `ValidatedBits`.
 
 ## `Proxy{P}`
 This codec scheme means `T` can be encoded/decoded via an instance of `P`.
@@ -127,23 +127,26 @@ See [`CodecScheme`](@ref), [`Encoding`](@ref).
 struct Manual <: CodecScheme end
 
 """
-    BitsLoadable() <: CodecScheme
+    RawBits() <: CodecScheme
 
-The fastest [`CodecScheme`](@ref): the encoding in [`NATIVE_ENDIAN`](@ref) is its in-memory representation.
-
-See [`CodecScheme`](@ref), [`Encoding`](@ref).
-"""
-struct BitsLoadable <: CodecScheme end
-
-"""
-    BitsStorable() <: CodecScheme
-
-The second-fastest [`CodecScheme`](@ref): For valid instances, the encoding in [`NATIVE_ENDIAN`](@ref)
-are their in-memory representation.
+Use the in-memory representation with [`NATIVE_ENDIAN`](@ref). Loading bypasses
+constructors. Every bit pattern must satisfy the invariants of the entire type.
 
 See [`CodecScheme`](@ref), [`Encoding`](@ref).
 """
-struct BitsStorable <: CodecScheme end
+struct RawBits <: CodecScheme end
+
+"""
+    ValidatedBits() <: CodecScheme
+
+Use the in-memory representation with [`NATIVE_ENDIAN`](@ref), checking the
+native-order bytes with [`validate_bits`](@ref) before constructing a value.
+Prefer this scheme over a [`Proxy`](@ref) when the layout allows it.
+For example, dense arrays can be stored in native order with a single copy.
+
+See [`CodecScheme`](@ref), [`Encoding`](@ref).
+"""
+struct ValidatedBits <: CodecScheme end
 
 """
     Proxy{P}() <: CodecScheme
@@ -162,7 +165,7 @@ The [`CodecScheme`](@ref) of the type `T` with the encoding `enc`. Defaults to
 [`Manual()`](@ref Manual).
 
 Add methods to it for your own types, e.g.
-`Inscription.codec_scheme(::Type{MyType}, ::Endianness) = Inscription.BitsLoadable()`.
+`Inscription.codec_scheme(::Type{MyType}, ::Endianness) = Inscription.RawBits()`.
 
 Unlike the methods of a hand-written codec, its methods may be defined for abstract
 encoding types, such as `Endianness` or `Encoding`.
@@ -178,10 +181,10 @@ codec_scheme(
         Type{Float16}, Type{Float32}, Type{Float64},
     },
     ::Endianness,
-) = BitsLoadable()
+) = RawBits()
 
-codec_scheme(::Type{Bool}, ::Endianness) = BitsStorable()
-codec_scheme(::Type{<:Enum}, ::Endianness) = BitsStorable()
+codec_scheme(::Type{Bool}, ::Endianness) = ValidatedBits()
+codec_scheme(::Type{<:Enum}, ::Endianness) = ValidatedBits()
 
 """
     try_to_proxy(x::T, ::E)::Union{P, Invalid} where {E <: Encoding}
@@ -221,7 +224,7 @@ See also: [`try_to_proxy`](@ref)
 """
 function try_from_proxy end
 
-const BitsScheme = Union{BitsLoadable, BitsStorable}
+const BitsScheme = Union{RawBits, ValidatedBits}
 
 proxy_type(::Proxy{P}) where {P} = P
 
@@ -312,11 +315,11 @@ if it has payloads when it is encoded. Those are declared with
 
 It is the type of the payloads that are returned by:
 * [`codec_try_decode`](@ref) of a hand-written codec,
-* [`validate_bits`](@ref) of a [`BitsStorable`](@ref) type,
+* [`validate_bits`](@ref) of a [`ValidatedBits`](@ref) type,
 * [`try_from_proxy`](@ref) of a [`Proxy`](@ref).
 
 The payloads of other values decoded as part of a `T` are passed on: those of the fields of
-a `BitsStorable` struct, and of the proxy type of a `Proxy`. So the payloads of the errors
+a `ValidatedBits` struct, and of the proxy type of a `Proxy`. So the payloads of the errors
 of decoding a `T` may be of more types than this, see [`decode_invalid_type`](@ref).
 A hand-written codec that decodes other values with [`decode_field`](@ref) must also
 declare the types of their payloads, or return its own `Invalid` instead of theirs.
@@ -346,14 +349,14 @@ codec_encode_invalid_type(::Type, ::Encoding)::Type = Nothing
 
 The type of the payloads of the errors of decoding a `T` with `enc`.
 When decoding a `T` fails, the error is a
-`DecodeError{decode_invalid_type(T, enc)}`, whose payload is `Some(x)`,
+`DecodeError{decode_invalid_type(T, enc)}`, whose payload is `x`,
 where `x` is the payload of the `Invalid` that decoding returned.
 The type is known when the caller is compiled.
 
 Do not add methods to this function. It is derived from the codec scheme of `T`, and from
 [`codec_decode_invalid_type`](@ref):
-* [`BitsLoadable`](@ref): `Union{}`, since all bit patterns are valid.
-* [`BitsStorable`](@ref): the union of `codec_decode_invalid_type(T, enc)` and the
+* [`RawBits`](@ref): `Union{}`, since all bit patterns are valid.
+* [`ValidatedBits`](@ref): the union of `codec_decode_invalid_type(T, enc)` and the
   `decode_invalid_type` of the types of its fields, if `T` is a struct.
 * [`Proxy{P}`](@ref Proxy): the union of `codec_decode_invalid_type(T, enc)` and
   `decode_invalid_type(P, enc)`.
@@ -371,9 +374,9 @@ Nothing
 """
 @inline function decode_invalid_type(::Type{T}, enc::Encoding)::Type where {T}
     scheme = codec_kind(T, enc)
-    return if scheme isa BitsLoadable
+    return if scheme isa RawBits
         Union{}
-    elseif scheme isa BitsStorable
+    elseif scheme isa ValidatedBits
         bits_decode_invalid_type(T, enc)
     elseif scheme isa Proxy
         Union{codec_decode_invalid_type(T, enc)::Type, decode_invalid_type(proxy_type(scheme), enc)}
@@ -387,12 +390,12 @@ end
 
 The type of the payloads of the errors of encoding a `T` with `enc`.
 When encoding a `T` fails, the error is an
-`EncodeError{encode_invalid_type(T, enc)}`, whose payload is `Some(x)`,
+`EncodeError{encode_invalid_type(T, enc)}`, whose payload is `x`,
 where `x` is the payload of the `Invalid` that encoding returned.
 
 Do not add methods to this function. Like [`decode_invalid_type`](@ref), it is derived
 from the codec scheme of `T`, and from [`codec_encode_invalid_type`](@ref):
-* [`BitsLoadable`](@ref) and [`BitsStorable`](@ref): `Union{}`, since every value can be
+* [`RawBits`](@ref) and [`ValidatedBits`](@ref): `Union{}`, since every value can be
   encoded.
 * [`Proxy{P}`](@ref Proxy): the union of `codec_encode_invalid_type(T, enc)` and
   `encode_invalid_type(P, enc)`.

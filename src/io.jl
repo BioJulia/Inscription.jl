@@ -5,9 +5,9 @@ Load a value of type `T` from `io`, and consume its bytes.
 If the data does not hold a complete, valid encoding of a `T`, return a
 [`DecodeError`](@ref).
 
-A load either consumes a whole encoding and returns a value, or throws and consumes nothing.
+A failed load consumes nothing.
 
-See also: [`load`](@ref), [`try_decode`](@ref), [`load_into!`](@ref)
+See also: [`load`](@ref), [`try_decode`](@ref), [`load_chunk!`](@ref)
 
 # Examples
 ```jldoctest
@@ -30,13 +30,9 @@ DecodeError{Union{}}(Inscription.DecodeErrorKinds.EndOfInput)
 ## Buffering behaviour
 This function calls `grow_buffer` until `io` is EOF, or enough bytes has been buffered
 in IO to decode the value, or to decide the value is invalid.
-By default, that is when [`max_encoded_size(T, enc)`](@ref max_encoded_size) bytes
-are buffered. [`Unbounded`](@ref) types are buffered as their codec reads them.
-For variable-length encodings, like `Char`'s `UTF8` encoding, this can cause blocking.
-Suppose `io` contains the single byte `'a'` (byte `0x61`) and blocks until that is read.
-A char encodes in up to 4 bytes, so `io` would wait indefinitely for more bytes to arrive.
-But the codec of `Char` for `UTF8` only reads the byte `0x61` to decode `'a'`, so `io`
-doesn't wait for more, see [`DecodeInput`](@ref).
+A variable-length codec requests bytes as needed. For example, loading an ASCII
+character with `UTF8()` needs just one byte even though [`max_encoded_size`](@ref)
+returns four. See [`DecodeInput`](@ref).
 
 ## Too short buffers
 If `io` is not EOF, and its buffer contains fewer bytes than needed according to the
@@ -56,20 +52,12 @@ The `DecodeErrorKind` in the thrown error is given by this table
 | Invalid encoding                              | `DecodeError(InvalidData)`, with the payload of the codec's `Invalid` |
 """
 @inline function try_load(io::AbstractBufReader, ::Type{T}, enc::Encoding)::Union{T, DecodeError} where {T}
-    (x, _) = @? try_load_sized(io, T, enc)
-    return x
-end
-
-# Like `try_load`, but also return the number of bytes consumed.
-@inline function try_load_sized(
-        io::AbstractBufReader, ::Type{T}, enc::Encoding
-    )::Union{Tuple{T, Int}, DecodeError} where {T}
     result = try_load_fast(io, T, enc)
-    result === nothing || return result
+    result === nothing || return first(result)
     return @noinline load_slow(io, T, enc)
 end
 
-# The fast path of `try_load_sized`: decode a T from the buffer of `io`, and consume it.
+# Decode a T from the buffer of `io`, and consume it.
 # Return `nothing` if that fails, or the result is not decided by the buffered bytes.
 # Only the successful decoding is handled here, so that callers stay small, and need no
 # GC frame.
@@ -93,13 +81,13 @@ end
     return result
 end
 
-# The slow path of `try_load_sized`, when `try_load_fast` returned `nothing`
+# The slow path of `load` and `try_load`, when `try_load_fast` returned `nothing`
 function load_slow(
         io::AbstractBufReader, ::Type{T}, enc::Encoding
-    )::Union{Tuple{T, Int}, DecodeError} where {T}
+    )::Union{T, DecodeError} where {T}
     (x, n) = @? peek_value(io, T, enc)
     @inbounds consume(io, n)
-    return (x, n)
+    return x
 end
 
 # Decode a T from the start of `io`, without consuming it. Its bytes are buffered as the
@@ -152,7 +140,7 @@ end
 
 # The slow path of `load`. It returns a `T`, not a union, so `load` stays small.
 function load_slow_or_throw(io::AbstractBufReader, ::Type{T}, enc::Encoding)::T where {T}
-    result = try_load(io, T, enc)
+    result = load_slow(io, T, enc)
     result isa DecodeError && throw_decode_error(result)
     return result
 end
@@ -292,7 +280,7 @@ end
 
 Like [`try_store`](@ref), but throw the [`EncodeError`](@ref) instead of returning it.
 
-See also: [`encode!`](@ref), [`store_every`](@ref)
+See also: [`encode!`](@ref), [`store_all`](@ref)
 
 # Examples
 ```jldoctest

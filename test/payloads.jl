@@ -3,10 +3,10 @@ using Inscription: decode_invalid_type, encode_invalid_type, decode_error
 # The errors of decoding or encoding a `T` with `e`, of the type that its functions
 # return. The payload of `Invalid()` is `nothing`.
 function derr(T, e, kind, payload = nothing)
-    return DecodeError{decode_invalid_type(T, e)}(kind, kind === InvalidData ? Some(payload) : nothing)
+    return DecodeError{decode_invalid_type(T, e)}(kind, payload)
 end
 function eerr(T, e, kind, payload = nothing)
-    return EncodeError{encode_invalid_type(T, e)}(kind, kind === InvalidValue ? Some(payload) : nothing)
+    return EncodeError{encode_invalid_type(T, e)}(kind, payload)
 end
 
 @testset "Payload types" begin
@@ -36,7 +36,7 @@ end
     @test decode_invalid_type(Tagged, BE) === TAGGED_PAYLOADS
     @test encode_invalid_type(Tagged, BE) === Union{}
     # Tuples pass on the payloads of their elements, whether they are bits types or not
-    @test codec_scheme(Tuple{Odd16, Bool, Level}, LE) === BitsStorable()
+    @test codec_scheme(Tuple{Odd16, Bool, Level}, LE) === ValidatedBits()
     @test codec_scheme(Tuple{Bool, Odd16}, LE) === Manual()
     @test decode_invalid_type(Tuple{Odd16, Bool, Level}, LE) === Union{Nothing, EvenBits}
     @test decode_invalid_type(Tuple{Bool, Odd16}, BE) === Union{Nothing, EvenBits}
@@ -104,7 +104,7 @@ end
     # The motivating example: retry with a wider type, since nothing was consumed
     function load_number(io)
         x = try_load(io, UInt8, Digits())
-        if x isa DecodeError && x == DecodeError(InvalidData, Some(Overflow))
+        if x isa DecodeError && x == DecodeError(InvalidData, Overflow)
             return load(io, UInt16, Digits())
         end
         return x
@@ -168,19 +168,19 @@ end
     @test try_decode(MemoryView([0x02, 0x00]), Bounded, LittleEndian()) === berr(InvalidData, EvenBits(0x0002))
     @test try_load(CursorReader([0x01, 0x20]), Bounded, LittleEndian()) === berr(InvalidData, OutOfRange)
 
-    # Bulk functions stop at the first invalid element, and the `_every` functions throw its error
+    # Bulk functions stop at the first invalid element, and the `_all` functions throw its error
     dst = fill(Odd16(0x0001), 3)
-    @test decode_all!(dst, [0x01, 0x00, 0x02, 0x00, 0x03, 0x00], LittleEndian()) == (1, 2)
-    @test_throws derr(Odd16, LittleEndian(), InvalidData, EvenBits(0x0002)) decode_every!(dst, [0x01, 0x00, 0x02, 0x00, 0x03, 0x00], LittleEndian())
-    @test_throws derr(Odd16, LittleEndian(), InvalidData, EvenBits(0x0002)) load_every!(CursorReader([0x01, 0x00, 0x02, 0x00, 0x03, 0x00]), dst, LittleEndian())
-    @test load_all!(CursorReader([0x01, 0x00, 0x02, 0x00]), dst, LittleEndian()) == (1, 2)
+    @test decode_prefix!(dst, [0x01, 0x00, 0x02, 0x00, 0x03, 0x00], LittleEndian()) == (1, 2)
+    @test_throws derr(Odd16, LittleEndian(), InvalidData, EvenBits(0x0002)) decode_all!(dst, [0x01, 0x00, 0x02, 0x00, 0x03, 0x00], LittleEndian())
+    @test_throws derr(Odd16, LittleEndian(), InvalidData, EvenBits(0x0002)) load_all!(CursorReader([0x01, 0x00, 0x02, 0x00, 0x03, 0x00]), dst, LittleEndian())
+    @test load_prefix!(CursorReader([0x01, 0x00, 0x02, 0x00]), dst, LittleEndian()) == (1, 2)
     dst = zeros(UInt8, 3)
-    @test decode_all!(dst, MemoryView("12 999"), Digits()) == (1, 2)
-    @test decode_all!(dst, MemoryView("999"), Digits()) == (0, 0)
-    @test_throws perr(InvalidData, Overflow) decode_every!(dst, MemoryView("999"), Digits())
-    @test_throws perr(InvalidData, Overflow) load_every!(CursorReader("999"), dst, Digits())
+    @test decode_prefix!(dst, MemoryView("12 999"), Digits()) == (1, 2)
+    @test decode_prefix!(dst, MemoryView("999"), Digits()) == (0, 0)
+    @test_throws perr(InvalidData, Overflow) decode_all!(dst, MemoryView("999"), Digits())
+    @test_throws perr(InvalidData, Overflow) load_all!(CursorReader("999"), dst, Digits())
     dst = fill(Tagged(Odd16(0x0001), false, low), 2)
-    @test_throws terr(InvalidData, Untagged) decode_every!(dst, [0x01, 0x01, 0x00, 0x00, 0x01, 0x01, 0x01, 0x00], BigEndian())
+    @test_throws terr(InvalidData, Untagged) decode_all!(dst, [0x01, 0x01, 0x00, 0x00, 0x01, 0x01, 0x01, 0x00], BigEndian())
 end
 
 @testset "Encoding with payloads" begin
@@ -190,10 +190,10 @@ end
     @test try_store(VecWriter(), 'é', Ascii()) === aerr(InvalidValue, NotAscii('é'))
     @test_throws aerr(InvalidValue, NotAscii('é')) encode!(MemoryView(zeros(UInt8, 1)), 'é', Ascii())
     @test_throws aerr(InvalidValue, NotAscii('é')) store(VecWriter(), 'é', Ascii())
-    @test encode_all!(zeros(UInt8, 3), ['a', 'é', 'b'], Ascii()) == (1, 1)
-    @test_throws aerr(InvalidValue, NotAscii('é')) encode_every!(zeros(UInt8, 3), ['a', 'é', 'b'], Ascii())
-    @test_throws aerr(InvalidValue, NotAscii('é')) store_every(VecWriter(), ['a', 'é', 'b'], Ascii())
-    @test store_all(VecWriter(), ['a', 'é', 'b'], Ascii()) == (1, 1)
+    @test encode_prefix!(zeros(UInt8, 3), ['a', 'é', 'b'], Ascii()) == (1, 1)
+    @test_throws aerr(InvalidValue, NotAscii('é')) encode_all!(zeros(UInt8, 3), ['a', 'é', 'b'], Ascii())
+    @test_throws aerr(InvalidValue, NotAscii('é')) store_all(VecWriter(), ['a', 'é', 'b'], Ascii())
+    @test store_prefix(VecWriter(), ['a', 'é', 'b'], Ascii()) == (1, 1)
 
     # Proxies pass on the payloads of `try_to_proxy`
     berr(kind, payload = nothing) = eerr(Bounded, LittleEndian(), kind, payload)
@@ -246,7 +246,7 @@ end
     @test sprint(showerror, err) ==
         "DecodeError: Invalid data: the bytes are not a valid encoding of the requested type (payload: Overflow)"
     # How the kinds are shown depends on what is imported
-    @test repr(err) == "DecodeError{ParseError}($(repr(InvalidData)), Some(Overflow))"
+    @test repr(err) == "DecodeError{ParseError}($(repr(InvalidData)), Overflow)"
     @test repr(DecodeError(Truncated)) == "DecodeError($(repr(Truncated)))"
     # Errors whose payload follows from their kind leave it out, but show their type
     @test repr(derr(UInt8, Digits(), Truncated)) == "DecodeError{ParseError}($(repr(Truncated)))"
@@ -274,20 +274,20 @@ end
 end
 
 @testset "Constructing errors" begin
-    # The payload is `Some` exactly for the kinds of invalid data or values
-    @test DecodeError(InvalidData).payload === Some(nothing)
+    # The kind distinguishes an invalid value without a reason from other errors.
+    @test DecodeError(InvalidData).payload === nothing
     @test DecodeError(EndOfInput).payload === nothing
     @test DecodeError{Union{}}(Truncated) === derr(UInt32, LittleEndian(), Truncated)
-    @test DecodeError{Union{Nothing, ParseError}}(InvalidData).payload === Some{Union{Nothing, ParseError}}(nothing)
-    @test DecodeError(InvalidData, Some(Overflow)) isa DecodeError{ParseError}
-    @test EncodeError(InvalidValue).payload === Some(nothing)
+    @test DecodeError{Union{Nothing, ParseError}}(InvalidData).payload === nothing
+    @test DecodeError(InvalidData, Overflow) isa DecodeError{ParseError}
+    @test EncodeError(InvalidValue).payload === nothing
     @test EncodeError(InsufficientSpace).payload === nothing
     @test_throws ArgumentError DecodeError{ParseError}(InvalidData, nothing)
-    @test_throws ArgumentError DecodeError{ParseError}(EndOfInput, Some(Overflow))
-    @test_throws ArgumentError DecodeError(EndOfInput, Some(Overflow))
-    @test_throws ArgumentError EncodeError{NotAscii}(InsufficientSpace, Some(NotAscii('é')))
+    @test_throws ArgumentError DecodeError{ParseError}(EndOfInput, Overflow)
+    @test_throws ArgumentError DecodeError(EndOfInput, Overflow)
+    @test_throws ArgumentError EncodeError{NotAscii}(InsufficientSpace, NotAscii('é'))
     # Invalid data without a reason needs a payload type that includes `Nothing`
-    @test_throws MethodError DecodeError{ParseError}(InvalidData)
+    @test_throws ArgumentError DecodeError{ParseError}(InvalidData)
     @test_throws ArgumentError DecodeError{Union{}}(InvalidData)
     # The types of errors
     @test try_decode(MemoryView(UInt8[]), UInt32, LittleEndian()) isa DecodeError{Union{}}
@@ -301,17 +301,17 @@ end
     @test derr(UInt8, Digits(), EndOfInput) == DecodeError(EndOfInput)
     @test hash(derr(UInt8, Digits(), EndOfInput)) == hash(DecodeError(EndOfInput))
     @test isequal(derr(UInt8, Digits(), EndOfInput), DecodeError(EndOfInput))
-    @test derr(UInt8, Digits(), InvalidData, Overflow) == DecodeError(InvalidData, Some(Overflow))
+    @test derr(UInt8, Digits(), InvalidData, Overflow) == DecodeError(InvalidData, Overflow)
     @test derr(UInt8, Digits(), InvalidData, Overflow) != DecodeError(InvalidData)
     @test derr(UInt8, Digits(), InvalidData, Overflow) != derr(UInt8, Digits(), InvalidData, NoDigits)
     @test DecodeError(Truncated) != DecodeError(EndOfInput)
-    # Also when the payload types differ, which needs care before Julia 1.12
-    wide = DecodeError{Union{Nothing, ParseError}}(InvalidData, Some(Overflow))
-    @test wide == DecodeError(InvalidData, Some(Overflow))
-    @test hash(wide) == hash(DecodeError(InvalidData, Some(Overflow)))
-    @test wide != DecodeError{Union{Nothing, ParseError}}(InvalidData, Some(nothing))
+    # Also when the payload types differ
+    wide = DecodeError{Union{Nothing, ParseError}}(InvalidData, Overflow)
+    @test wide == DecodeError(InvalidData, Overflow)
+    @test hash(wide) == hash(DecodeError(InvalidData, Overflow))
+    @test wide != DecodeError{Union{Nothing, ParseError}}(InvalidData, nothing)
     @test wide != DecodeError(InvalidData)
-    @test EncodeError{Union{Nothing, RangeError}}(InvalidValue, Some(OutOfRange)) == EncodeError(InvalidValue, Some(OutOfRange))
+    @test EncodeError{Union{Nothing, RangeError}}(InvalidValue, OutOfRange) == EncodeError(InvalidValue, OutOfRange)
     @test eerr(Char, Ascii(), InsufficientSpace) == EncodeError(InsufficientSpace)
     @test hash(eerr(Char, Ascii(), InsufficientSpace)) == hash(EncodeError(InsufficientSpace))
     @test eerr(Char, Ascii(), InvalidValue, NotAscii('é')) != EncodeError(InvalidValue)
@@ -323,7 +323,7 @@ end
         k = 0
         for i in 1:(length(mem) - 2)
             x = try_decode(mem, i, UInt8, Digits())
-            x isa DecodeError && x == DecodeError(InvalidData, Some(Overflow)) && (k += 1)
+            x isa DecodeError && x == DecodeError(InvalidData, Overflow) && (k += 1)
         end
         return k
     end
@@ -331,7 +331,7 @@ end
         k = 0
         for i in 1:4:(length(mem) - 3)
             x = try_decode(mem, i, Tagged, BigEndian())
-            x isa DecodeError && x == DecodeError(InvalidData, Some(Untagged)) && (k += 1)
+            x isa DecodeError && x == DecodeError(InvalidData, Untagged) && (k += 1)
         end
         return k
     end
@@ -339,7 +339,7 @@ end
         k = 0
         for x in xs
             r = try_store(io, x, LittleEndian())
-            r isa EncodeError && r == EncodeError(InvalidValue, Some(OutOfRange)) && (k += 1)
+            r isa EncodeError && r == EncodeError(InvalidValue, OutOfRange) && (k += 1)
         end
         return k
     end

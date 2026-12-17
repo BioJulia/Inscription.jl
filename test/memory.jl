@@ -136,7 +136,7 @@ end
     for (src, e) in ((['a', '€', 'é', '😀'], UTF8()), ([true, false, true], CBool()))
         for len in 0:12
             buf = fill(0xaa, len)
-            (_, n_bytes) = encode_all!(MemoryView(buf), MemoryView(src), e)
+            (_, n_bytes) = encode_prefix!(MemoryView(buf), MemoryView(src), e)
             @test all(==(0xaa), buf[(n_bytes + 1):end])
         end
     end

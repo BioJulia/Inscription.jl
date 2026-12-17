@@ -172,26 +172,26 @@ end
     end
     # Bulk
     dst = similar(xs)
-    @test decode_every!(dst, all_bytes, e) == length(all_bytes) && dst == xs
-    @test decode_all!(similar(xs), all_bytes[1:(end - 1)], e) ==
+    @test decode_all!(dst, all_bytes, e) == length(all_bytes) && dst == xs
+    @test decode_prefix!(similar(xs), all_bytes[1:(end - 1)], e) ==
         (length(xs) - 1, length(all_bytes) - length(encode_unbounded(last(xs), e)))
     out = similar(all_bytes)
-    @test encode_every!(out, xs, e) == length(out) && out == all_bytes
-    for f in (load_every!, load_all!), io in readers_of(all_bytes)
+    @test encode_all!(out, xs, e) == length(out) && out == all_bytes
+    for f in (load_all!, load_prefix!), io in readers_of(all_bytes)
         dst = similar(xs)
         n = f(io, dst, e)
-        @test n == (f === load_every! ? length(all_bytes) : (length(xs), length(all_bytes)))
+        @test n == (f === load_all! ? length(all_bytes) : (length(xs), length(all_bytes)))
         @test dst == xs && eof(io)
     end
     for io in readers_of(all_bytes[1:(end - 1)])
-        @test_error DecodeError(Truncated) load_every!(io, similar(xs), e)
+        @test_error DecodeError(Truncated) load_all!(io, similar(xs), e)
     end
     for io in (VecWriter(), VecWriter(undef, 1), VecWriter(undef, 20))
-        @test store_every(io, xs, e) == length(all_bytes)
+        @test store_all(io, xs, e) == length(all_bytes)
         @test io.vec == all_bytes
     end
     io = VecWriter()
-    @test store_all(io, xs, e) == (length(xs), length(all_bytes)) && io.vec == all_bytes
+    @test store_prefix(io, xs, e) == (length(xs), length(all_bytes)) && io.vec == all_bytes
 end
 
 @testset "Unbounded: invalid values" begin
@@ -200,14 +200,14 @@ end
     bytes = encode_unbounded((0x00000000, LengthPrefixed("ab"), NulTerminated("c"), true), e)
     for io in readers_of(bytes)
         @test is_err(try_load(io, Entry, e), InvalidData)
-        @test load_all!(io, Vector{Entry}(undef, 2), e) == (0, 0)
-        @test_error DecodeError(InvalidData) load_every!(io, Vector{Entry}(undef, 1), e)
+        @test load_prefix!(io, Vector{Entry}(undef, 2), e) == (0, 0)
+        @test_error DecodeError(InvalidData) load_all!(io, Vector{Entry}(undef, 1), e)
         @test read(io) == bytes
     end
     io = VecWriter()
     bad = (UInt8(1), NulTerminated("a\0b"))
     @test try_store(io, bad, e) == EncodeError(InvalidValue)
-    @test store_all(io, [(UInt8(1), NulTerminated("a")), bad], e) == (1, 3)
+    @test store_prefix(io, [(UInt8(1), NulTerminated("a")), bad], e) == (1, 3)
     @test io.vec == [0x01, UInt8('a'), 0x00]
     # Corrupt lengths neither throw nor allocate in proportion to the length
     for len in (typemax(UInt64), UInt64(typemax(Int)), UInt64(1) << 40)
@@ -245,7 +245,7 @@ end
         @test NUL_READS[] == 1001
         NUL_READS[] = 0
         dst = similar(xs)
-        load_every!(BufReader(Trickle(bytes, 1, k)), dst, e)
+        load_all!(BufReader(Trickle(bytes, 1, k)), dst, e)
         @test dst == xs
         @test NUL_READS[] ≤ 2 * length(bytes)
     end
@@ -292,7 +292,7 @@ if VERSION ≥ v"1.14.0-"
         return n
     end
     refill_allocs(io, ::Type{T}, e) where {T} = @allocated load_until_error(io, T, e)
-    bulk_allocs(io, dst, e) = @allocated load_all!(io, dst, e)
+    bulk_allocs(io, dst, e) = @allocated load_prefix!(io, dst, e)
     @testset "Refilling doesn't allocate" begin
         bytes = collect(codeunits("aé€x"^1000))
         for (T, e) in ((Char, UTF8()), (UInt32, BigEndian()), (Tuple{UInt8, UInt32}, LittleEndian()))

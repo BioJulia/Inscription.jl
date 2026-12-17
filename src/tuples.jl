@@ -1,9 +1,9 @@
 # Tuples with the byte-order encodings. A tuple is encoded as the encodings of its
 # elements, one after another, without padding.
 #
-# If the tuple type satisfies the requirements of a bits struct, see `BitsLoadable`, that
-# is its memory representation, up to byte order. Then it is a bits type: `BitsLoadable`
-# if all its element types are, else `BitsStorable` if all are bits types. Otherwise, e.g.
+# If the tuple type satisfies the requirements of a bits struct, see `RawBits`, that
+# is its memory representation, up to byte order. Then it is a bits type: `RawBits`
+# if all its element types are, else `ValidatedBits` if all are bits types. Otherwise, e.g.
 # if it has padding in memory, or an element type has a hand-written codec or a proxy, it
 # is `Manual`, and the codec below encodes its elements one by one. Since the requirements are checked
 # against the strictest layout of any platform, which one applies is the same on every
@@ -21,17 +21,17 @@ codec_scheme(::Type{T}, enc::Endianness) where {T <: Tuple} = tuple_scheme(T, en
 # folded if the `codec_scheme` methods of the elements are foldable, and so is this.
 function tuple_scheme(::Type{T}, enc::Endianness)::CodecScheme where {T}
     isbitstype(T) || return Manual()
-    bits_type_error(T, BitsLoadable(), enc) === nothing && return BitsLoadable()
-    bits_type_error(T, BitsStorable(), enc) === nothing && return BitsStorable()
+    bits_type_error(T, RawBits(), enc) === nothing && return RawBits()
+    bits_type_error(T, ValidatedBits(), enc) === nothing && return ValidatedBits()
     return Manual()
 end
 
-# A `BitsStorable` tuple has no invariants beyond those of its elements, which are
+# A `ValidatedBits` tuple has no invariants beyond those of its elements, which are
 # checked before this is called.
 validate_bits(::Type{<:Tuple}, ::NTuple{N, UInt8}) where {N} = nothing
 
 # A tuple returns no `Invalid` of its own, but passes on those of its elements, so its
-# payload type is the union of theirs. That is also so for `BitsStorable` tuples, whose
+# payload type is the union of theirs. That is also so for `ValidatedBits` tuples, whose
 # payload type is that of the tuple and its elements, see `bits_decode_invalid_type`.
 # The tuple codec converts the `Invalid` of an element to the payload type of the tuple,
 # so that its result has the same concrete type, whichever element failed.

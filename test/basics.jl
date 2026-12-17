@@ -14,10 +14,10 @@ end
 
 @testset "Codec schemes" begin
     for T in BITS_TYPES
-        @test codec_scheme(T, LittleEndian()) === BitsLoadable()
+        @test codec_scheme(T, LittleEndian()) === RawBits()
     end
-    @test codec_scheme(Bool, LittleEndian()) === BitsStorable()
-    @test codec_scheme(Fruit, LittleEndian()) === BitsStorable()
+    @test codec_scheme(Bool, LittleEndian()) === ValidatedBits()
+    @test codec_scheme(Fruit, LittleEndian()) === ValidatedBits()
     for T in (Char, Ptr{UInt8}, String, Tuple{Char, Char})
         @test codec_scheme(T, LittleEndian()) === Manual()
     end
@@ -185,17 +185,17 @@ function test_odd_bits(T, le::Vector{UInt8}, value)
     # Bulk, and loading byte by byte
     data = vcat(be, be, be[1:(n - 1)])
     dst = MemoryView(Vector{T}(undef, 3))
-    @test decode_all!(dst, MemoryView(data), BigEndian()) == (2, 2n)
+    @test decode_prefix!(dst, MemoryView(data), BigEndian()) == (2, 2n)
     @test all(==(value), map(low_bits, dst[1:2]))
     out = zeros(UInt8, 2n + 1)
-    @test encode_all!(MemoryView(out), dst[1:2], BigEndian()) == (2, 2n)
+    @test encode_prefix!(MemoryView(out), dst[1:2], BigEndian()) == (2, 2n)
     @test out[1:2n] == data[1:2n]
     io = ChunkedReader([[b] for b in data])
-    @test load_all!(io, dst, BigEndian()) == (2, 2n)
+    @test load_prefix!(io, dst, BigEndian()) == (2, 2n)
     @test is_err(try_load(io, T, BigEndian()), n == 1 ? EndOfInput : Truncated)
     w = VecWriter()
     @test store(w, x, LittleEndian()) == n
-    @test store_every(w, dst[1:2], LittleEndian()) == 2n
+    @test store_all(w, dst[1:2], LittleEndian()) == 2n
     @test w.vec == vcat(le, le, le)
     return nothing
 end
@@ -208,12 +208,12 @@ end
     # Invalid bits
     @test is_err(try_decode(MemoryView([0x00, 0x00, 0x80]), S24, LittleEndian()), InvalidData)
     @test is_err(try_decode(MemoryView([0x80, 0x00, 0x00]), S24, BigEndian()), InvalidData)
-    @test decode_all!(MemoryView(Vector{S24}(undef, 3)), MemoryView([0x00, 0x00, 0x01, 0x00, 0x00, 0x80]), LittleEndian()) == (1, 3)
-    # BitsStorable types wider than any integer
+    @test decode_prefix!(MemoryView(Vector{S24}(undef, 3)), MemoryView([0x00, 0x00, 0x01, 0x00, 0x00, 0x80]), LittleEndian()) == (1, 3)
+    # ValidatedBits types wider than any integer
     test_odd_bits(S144, UInt8[1:17; 0x7f], reinterpret(UInt128, UInt8.(1:16))[1])
     @test is_err(try_decode(MemoryView([zeros(UInt8, 17); 0x80]), S144, LittleEndian()), InvalidData)
     @test is_err(try_decode(MemoryView([0x80; zeros(UInt8, 17)]), S144, BigEndian()), InvalidData)
-    # BitsStorable without `validate_bits`
+    # ValidatedBits without `validate_bits`
     @test_throws MethodError try_decode(MemoryView(zeros(UInt8, 2)), NoCheck16, LittleEndian())
 end
 
@@ -222,7 +222,7 @@ HAS_NARROW && @testset "Primitive types narrower than whole bytes" begin
     for T in (U22, U5, U30, S12), e in (LittleEndian(), BigEndian())
         @test_throws ArgumentError max_encoded_size(T, e)
         @test_throws ArgumentError try_decode(MemoryView(zeros(UInt8, 8)), T, e)
-        @test_throws ArgumentError decode_all!(MemoryView(Vector{T}(undef, 1)), MemoryView(zeros(UInt8, 8)), e)
+        @test_throws ArgumentError decode_prefix!(MemoryView(Vector{T}(undef, 1)), MemoryView(zeros(UInt8, 8)), e)
         @test_throws ArgumentError try_load(CursorReader(zeros(UInt8, 8)), T, e)
     end
     x = Core.Intrinsics.trunc_int(U22, 0x00012345)
@@ -235,8 +235,8 @@ HAS_NARROW && @testset "Primitive types narrower than whole bytes" begin
     catch e
         sprint(showerror, e)
     end
-    @test occursin("`codec_scheme(U22, LittleEndian())` is `BitsLoadable`, but the bit width 22 of `U22` is not a multiple of 8", message(U22))
-    @test occursin("`codec_scheme(S12, LittleEndian())` is `BitsStorable`", message(S12))
+    @test occursin("`codec_scheme(U22, LittleEndian())` is `RawBits`, but the bit width 22 of `U22` is not a multiple of 8", message(U22))
+    @test occursin("`codec_scheme(S12, LittleEndian())` is `ValidatedBits`", message(S12))
 
     # The design's example of a hand-written codec
     io = CursorReader([0x01, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff])
@@ -247,6 +247,6 @@ HAS_NARROW && @testset "Primitive types narrower than whole bytes" begin
     @test store(w, U29(0x1fffffff), BigEndian()) == 4
     @test w.vec == [0x1f, 0xff, 0xff, 0xff]
     dst = Vector{U29}(undef, 3)
-    @test decode_all!(MemoryView(dst), MemoryView([0x00, 0x00, 0x00, 0x05, 0x00, 0x00, 0x00, 0x07, 0xff]), BigEndian()) == (2, 8)
+    @test decode_prefix!(MemoryView(dst), MemoryView([0x00, 0x00, 0x00, 0x05, 0x00, 0x00, 0x00, 0x07, 0xff]), BigEndian()) == (2, 8)
     @test UInt32.(dst[1:2]) == [5, 7]
 end

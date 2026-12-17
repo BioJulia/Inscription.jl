@@ -81,9 +81,9 @@ This exception is thrown by the decoding or loading functions such as [`decode`]
 [`try_decode`](@ref).
 
 It has the public properties `.kind::DecodeErrorKind` and
-`.payload::Union{Nothing, Some{P}}`.
+`.payload::Union{Nothing, P}`.
 
-The payload is `Some(x::P)` when the kind is `InvalidData`, where `x` is the
+The payload is `x::P` when the kind is `InvalidData`, where `x` is the
 payload of the [`Invalid`](@ref) the codec returned. For other kinds, it is `nothing`.
 
 For the current possible kinds, see the docs of [`DecodeErrorKind`](@ref).
@@ -117,42 +117,26 @@ Error: Truncated
 """
 struct DecodeError{P} <: Exception
     kind::DecodeErrorKind
-    payload::Union{Nothing, Some{P}}
+    payload::Union{Nothing, P}
 
-    function DecodeError{P}(kind::DecodeErrorKind, payload::Union{Nothing, Some}) where {P}
-        (payload isa Some) === (kind === InvalidData) || throw_payload_kind_error(kind, InvalidData, payload)
+    function DecodeError{P}(kind::DecodeErrorKind, payload = nothing) where {P}
+        if kind === InvalidData
+            payload isa P || throw_payload_type_error(P, payload)
+        elseif payload !== nothing
+            throw_payload_kind_error(kind, payload)
+        end
         return new{P}(kind, payload)
     end
 end
 
-function DecodeError{P}(kind::DecodeErrorKind) where {P}
-    return DecodeError{P}(kind, kind === InvalidData ? Some{P}(nothing) : nothing)
-end
-
-DecodeError(kind::DecodeErrorKind) = DecodeError{Nothing}(kind)
-DecodeError(kind::DecodeErrorKind, payload::Some{P}) where {P} = DecodeError{P}(kind, payload)
+DecodeError(kind::DecodeErrorKind, payload = nothing) = DecodeError{typeof(payload)}(kind, payload)
 
 Base.show(io::IO, err::DecodeError{P}) where {P} = show_error(io, err, DecodeError, P)
 
 # Errors are equal if their kinds and payloads are, whatever their payload types. So
 # `err == DecodeError(EndOfInput)` holds for errors of any type that are at the end of input.
-Base.:(==)(a::DecodeError, b::DecodeError) = a.kind === b.kind && payload_isequal(a.payload, b.payload)
-Base.hash(x::DecodeError, h::UInt) = payload_hash(x.payload, hash(x.kind, hash(DecodeError, h)))
-
-# Compare and hash payloads by their values, not their types. Before Julia 1.12,
-# `isequal(Some{Union{Nothing, Int}}(1), Some(1))` is `false`, since `Some` has no
-# `isequal` or `hash` method there, so `isequal` on the payloads directly would be too
-# strict.
-function payload_isequal(a::Union{Nothing, Some}, b::Union{Nothing, Some})
-    a === nothing && return b === nothing
-    b === nothing && return false
-    return isequal(something(a), something(b))
-end
-
-function payload_hash(payload::Union{Nothing, Some}, h::UInt)
-    payload === nothing && return hash(nothing, h)
-    return hash(something(payload), hash(Some, h))
-end
+Base.:(==)(a::DecodeError, b::DecodeError) = a.kind === b.kind && isequal(a.payload, b.payload)
+Base.hash(x::DecodeError, h::UInt) = hash(x.payload, hash(x.kind, hash(DecodeError, h)))
 
 function Base.showerror(io::IO, err::DecodeError)
     kind = err.kind
@@ -177,7 +161,7 @@ end
 # `name(kind)` if `P` is `Nothing`, else `name{P}(kind)`.
 function show_error(io::IO, err, name::UnionAll, P::Type)
     payload = err.payload
-    implied = payload === nothing || something(payload) === nothing
+    implied = payload === nothing
     show(io, implied && P === Nothing ? name : typeof(err))
     print(io, '(')
     show(io, err.kind)
@@ -189,23 +173,20 @@ function show_error(io::IO, err, name::UnionAll, P::Type)
     return nothing
 end
 
-# Show the payload in `showerror`, unless it is `nothing` or `Some(nothing)`, which
-# give no reason
-function show_payload(io::IO, payload::Union{Nothing, Some})
-    (payload === nothing || something(payload) === nothing) && return nothing
+function show_payload(io::IO, payload)
+    payload === nothing && return nothing
     print(io, " (payload: ")
-    show(io, something(payload))
+    show(io, payload)
     print(io, ')')
     return nothing
 end
 
-@noinline function throw_payload_kind_error(kind, invalid_kind, payload)
-    throw(
-        ArgumentError(
-            "the payload of an error must be `Some` exactly when its kind is `$invalid_kind`, " *
-                "but the kind is `$kind`, and the payload is `$(repr(payload))`"
-        )
-    )
+@noinline function throw_payload_type_error(P, payload)
+    throw(ArgumentError("Expected a payload of type `$P`, got `$(repr(payload))`"))
+end
+
+@noinline function throw_payload_kind_error(kind, payload)
+    throw(ArgumentError("An error of kind `$kind` cannot have a payload, got `$(repr(payload))`"))
 end
 
 """
@@ -232,8 +213,8 @@ module EncodeErrorKinds
     The value can't be encoded with the encoding, for example a `Char` that is not in
     an 8-bit character set. Bytes up to the value's
     [`max_encoded_size`](@ref Inscription.max_encoded_size) may have been written.
-    Never returned or thrown for types that are [`BitsLoadable`](@ref Inscription.BitsLoadable)
-    or [`BitsStorable`](@ref Inscription.BitsStorable).
+    Never returned or thrown for types that are [`RawBits`](@ref Inscription.RawBits)
+    or [`ValidatedBits`](@ref Inscription.ValidatedBits).
     """
     @enum EncodeErrorKind::UInt8 begin
         InsufficientSpace
@@ -269,9 +250,9 @@ This exception is thrown by the encoding or storing functions such as [`encode!`
 and [`store`](@ref), and returned by the `try_*` functions like [`try_encode!`](@ref).
 
 It has the public properties `.kind::EncodeErrorKind` and
-`.payload::Union{Nothing, Some{P}}`.
+`.payload::Union{Nothing, P}`.
 
-The payload is `Some(x::P)` when the kind is `InvalidValue`, where `x` is the
+The payload is `x::P` when the kind is `InvalidValue`, where `x` is the
 payload of the [`Invalid`](@ref) the codec returned. For other kinds, it is `nothing`.
 
 For the current possible kinds, see the docs of [`EncodeErrorKind`](@ref).
@@ -292,26 +273,25 @@ EncodeError{Union{}}(Inscription.EncodeErrorKinds.InsufficientSpace)
 """
 struct EncodeError{P} <: Exception
     kind::EncodeErrorKind
-    payload::Union{Nothing, Some{P}}
+    payload::Union{Nothing, P}
 
-    function EncodeError{P}(kind::EncodeErrorKind, payload::Union{Nothing, Some}) where {P}
-        (payload isa Some) === (kind === InvalidValue) || throw_payload_kind_error(kind, InvalidValue, payload)
+    function EncodeError{P}(kind::EncodeErrorKind, payload = nothing) where {P}
+        if kind === InvalidValue
+            payload isa P || throw_payload_type_error(P, payload)
+        elseif payload !== nothing
+            throw_payload_kind_error(kind, payload)
+        end
         return new{P}(kind, payload)
     end
 end
 
-function EncodeError{P}(kind::EncodeErrorKind) where {P}
-    return EncodeError{P}(kind, kind === InvalidValue ? Some{P}(nothing) : nothing)
-end
-
-EncodeError(kind::EncodeErrorKind) = EncodeError{Nothing}(kind)
-EncodeError(kind::EncodeErrorKind, payload::Some{P}) where {P} = EncodeError{P}(kind, payload)
+EncodeError(kind::EncodeErrorKind, payload = nothing) = EncodeError{typeof(payload)}(kind, payload)
 
 Base.show(io::IO, err::EncodeError{P}) where {P} = show_error(io, err, EncodeError, P)
 
 # As for `DecodeError`
-Base.:(==)(a::EncodeError, b::EncodeError) = a.kind === b.kind && payload_isequal(a.payload, b.payload)
-Base.hash(x::EncodeError, h::UInt) = payload_hash(x.payload, hash(x.kind, hash(EncodeError, h)))
+Base.:(==)(a::EncodeError, b::EncodeError) = a.kind === b.kind && isequal(a.payload, b.payload)
+Base.hash(x::EncodeError, h::UInt) = hash(x.payload, hash(x.kind, hash(EncodeError, h)))
 
 function Base.showerror(io::IO, err::EncodeError)
     kind = err.kind
@@ -439,7 +419,7 @@ end
 
 @inline function decode_error(::Type{T}, enc::Encoding, x::Invalid) where {T}
     P = decode_invalid_type(T, enc)
-    return DecodeError{P}(InvalidData, Some{P}(x.payload))
+    return DecodeError{P}(InvalidData, x.payload)
 end
 
 @inline function encode_error(::Type{T}, enc::Encoding, kind::EncodeErrorKind) where {T}
@@ -448,7 +428,7 @@ end
 
 @inline function encode_error(::Type{T}, enc::Encoding, x::Invalid) where {T}
     P = encode_invalid_type(T, enc)
-    return EncodeError{P}(InvalidValue, Some{P}(x.payload))
+    return EncodeError{P}(InvalidValue, x.payload)
 end
 
 # Throw `e`. Outlined, because throwing boxes the isbits error, which would otherwise be

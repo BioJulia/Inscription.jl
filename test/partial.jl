@@ -15,12 +15,12 @@
     # The same for loading into memory
     io = StallingReader([[0x61, 0xc3], [0xa9]])
     dst = Vector{Char}(undef, 5)
-    @test load_into!(io, MemoryView(dst), UTF8()) == (1, 1) # 'é' isn't decided yet
+    @test load_chunk!(io, MemoryView(dst), UTF8()) == (1, 1) # 'é' isn't decided yet
     @test dst[1] == 'a'
-    @test load_into!(io, MemoryView(dst), UTF8()) == (1, 2)
+    @test load_chunk!(io, MemoryView(dst), UTF8()) == (1, 2)
     @test dst[1] == 'é'
     io = StallingReader([[0x61, 0x62, 0xe2], [0x82, 0xac]])
-    @test load_every!(io, MemoryView(dst)[1:3], UTF8()) == 5
+    @test load_all!(io, MemoryView(dst)[1:3], UTF8()) == 5
     @test dst[1:3] == ['a', 'b', '€']
 
     # A codec decided by the byte after its encoding waits for that byte, but not more
@@ -31,10 +31,10 @@
     @test load(CursorReader([0x31, 0x32]), UInt8, Decimal()) === 0x0c
     io = StallingReader([[0x37, 0x20, 0x34, 0x32], [0x20]])
     dst = zeros(UInt8, 3)
-    @test load_into!(io, MemoryView(dst), Decimal()) == (1, 1)
+    @test load_chunk!(io, MemoryView(dst), Decimal()) == (1, 1)
     @test dst[1] == 7
     consume(io, 1) # the space
-    @test load_into!(io, MemoryView(dst), Decimal()) == (1, 2)
+    @test load_chunk!(io, MemoryView(dst), Decimal()) == (1, 2)
     @test dst[1] == 42
     @test decode(MemoryView(b"42"), UInt8, Decimal()) === 0x2a
     @test is_err(try_decode(MemoryView(b"256"), UInt8, Decimal()), InvalidData)

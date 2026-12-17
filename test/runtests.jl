@@ -2,7 +2,7 @@ using Test
 using Aqua: Aqua
 using Inscription
 using Inscription: DecodeErrorKinds, EncodeErrorKinds
-using Inscription: codec_scheme, BitsLoadable, BitsStorable, Manual, Proxy, validate_bits, as_unsigned
+using Inscription: codec_scheme, Manual, Proxy, validate_bits, as_unsigned
 using Inscription: Unbounded, DecodeInput, EncodeOutput, TooShort, Invalid, require_bytes, peek_byte, decode_field, reserve_bytes, encode_field
 using Inscription.DecodeErrorKinds: EndOfInput, Truncated, InvalidData, TrailingData
 using Inscription.EncodeErrorKinds: InsufficientSpace, InvalidValue
@@ -24,7 +24,6 @@ include("setup.jl")
     include("types.jl")
     include("proxy.jl")
     include("unbounded.jl")
-    include("overloading.jl")
     include("payloads.jl")
     include("misc.jl")
 

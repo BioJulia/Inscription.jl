@@ -79,22 +79,22 @@ end
         @test_throws ErrorException try_decode(mem, T, Liar())
         @test_throws ErrorException try_decode_next(mem, 1, T, Liar())
         @test_throws ErrorException decode_inbounds(mem, T, Liar())
-        @test_throws ErrorException decode_all!(MemoryView(zeros(T, 3)), mem, Liar())
+        @test_throws ErrorException decode_prefix!(MemoryView(zeros(T, 3)), mem, Liar())
         @test_throws ErrorException try_encode!(mem, zero(T), Liar())
         @test_throws ErrorException encode_inbounds!(mem, zero(T), Liar())
+        @test_throws ErrorException encode_prefix!(mem, MemoryView(zeros(T, 3)), Liar())
+        @test_throws ErrorException decode_all!(MemoryView(zeros(T, 3)), mem, Liar())
         @test_throws ErrorException encode_all!(mem, MemoryView(zeros(T, 3)), Liar())
-        @test_throws ErrorException decode_every!(MemoryView(zeros(T, 3)), mem, Liar())
-        @test_throws ErrorException encode_every!(mem, MemoryView(zeros(T, 3)), Liar())
         # Nothing is consumed from the reader or writer
         io = CursorReader(zeros(UInt8, 10))
         @test_throws ErrorException try_load(io, T, Liar())
-        @test_throws ErrorException load_into!(io, MemoryView(zeros(T, 3)), Liar())
-        @test load_all!(io, MemoryView(zeros(UInt8, 20)), LittleEndian()) == (10, 10)
+        @test_throws ErrorException load_chunk!(io, MemoryView(zeros(T, 3)), Liar())
+        @test load_prefix!(io, MemoryView(zeros(UInt8, 20)), LittleEndian()) == (10, 10)
         io = VecWriter()
         @test_throws ErrorException store(io, zero(T), Liar())
-        @test_throws ErrorException store_every(io, MemoryView(zeros(T, 3)), Liar())
-        @test_throws ErrorException store_into(io, MemoryView(zeros(T, 3)), Liar())
         @test_throws ErrorException store_all(io, MemoryView(zeros(T, 3)), Liar())
+        @test_throws ErrorException store_chunk(io, MemoryView(zeros(T, 3)), Liar())
+        @test_throws ErrorException store_prefix(io, MemoryView(zeros(T, 3)), Liar())
         @test isempty(io.vec)
     end
     # Counts beyond `max_encoded_size` are caught, since the input and output end there
@@ -145,30 +145,30 @@ end
 
     # Bulk functions
     dst = zeros(UInt16, 3)
-    @test decode_all!(dst, bytes, LittleEndian()) == (3, 6)
+    @test decode_prefix!(dst, bytes, LittleEndian()) == (3, 6)
     @test dst == [0x0201, 0x0403, 0x0605]
     out = zeros(UInt8, 6)
-    @test encode_all!(out, dst, BigEndian()) == (3, 6)
+    @test encode_prefix!(out, dst, BigEndian()) == (3, 6)
     @test out == [0x02, 0x01, 0x04, 0x03, 0x06, 0x05]
     dst = zeros(UInt16, 2)
-    @test load_into!(CursorReader(bytes), dst, LittleEndian()) == (2, 4)
+    @test load_chunk!(CursorReader(bytes), dst, LittleEndian()) == (2, 4)
     @test dst == [0x0201, 0x0403]
     dst = zeros(UInt16, 4)
-    @test load_all!(CursorReader(bytes), dst, BigEndian()) == (3, 6)
+    @test load_prefix!(CursorReader(bytes), dst, BigEndian()) == (3, 6)
     @test dst[1:3] == [0x0102, 0x0304, 0x0506]
     dst = zeros(UInt16, 3)
-    @test load_every!(CursorReader(bytes), dst, BigEndian()) == 6
+    @test load_all!(CursorReader(bytes), dst, BigEndian()) == 6
     @test dst == [0x0102, 0x0304, 0x0506]
     dst = zeros(UInt16, 2)
-    @test decode_every!(dst, bytes, BigEndian()) == 4
+    @test decode_all!(dst, bytes, BigEndian()) == 4
     @test dst == [0x0102, 0x0304]
     out = zeros(UInt8, 4)
-    @test encode_every!(out, dst, LittleEndian()) == 4
+    @test encode_all!(out, dst, LittleEndian()) == 4
     @test out == [0x02, 0x01, 0x04, 0x03]
     io = VecWriter()
-    @test store_every(io, ['a', 'é'], UTF8()) == 3
-    @test store_into(io, ['b'], UTF8()) == (1, 1)
-    @test store_all(io, ['c'], UTF8()) == (1, 1)
+    @test store_all(io, ['a', 'é'], UTF8()) == 3
+    @test store_chunk(io, ['b'], UTF8()) == (1, 1)
+    @test store_prefix(io, ['c'], UTF8()) == (1, 1)
     @test io.vec == [0x61, 0xc3, 0xa9, 0x62, 0x63]
 
     # Strings are not converted implicitly, since that allocates
@@ -177,19 +177,19 @@ end
         @test_throws ArgumentError try_decode(x, UInt8, LittleEndian())
         @test_throws ArgumentError decode(x, 2, UInt8, LittleEndian())
         @test_throws ArgumentError try_decode_next(x, 1, Char, UTF8())
+        @test_throws ArgumentError decode_prefix!(zeros(UInt8, 2), x, LittleEndian())
+        @test_throws ArgumentError store_all(VecWriter(), x, LittleEndian())
         @test_throws ArgumentError decode_all!(zeros(UInt8, 2), x, LittleEndian())
-        @test_throws ArgumentError store_every(VecWriter(), x, LittleEndian())
-        @test_throws ArgumentError decode_every!(zeros(UInt8, 2), x, LittleEndian())
-        @test_throws ArgumentError store_into(VecWriter(), x, LittleEndian())
+        @test_throws ArgumentError store_chunk(VecWriter(), x, LittleEndian())
     end
-    @test_throws ArgumentError encode_all!(zeros(UInt8, 4), "ab", UTF8())
+    @test_throws ArgumentError encode_prefix!(zeros(UInt8, 4), "ab", UTF8())
     # Memory of the wrong element type or mutability is an error, not an infinite
     # recursion
     @test_throws TypeError try_decode(Int8[1, 2], UInt8, LittleEndian())
     @test_throws TypeError try_decode(MemoryView(Int8[1, 2]), UInt8, LittleEndian())
     @test_throws TypeError encode!(ImmutableMemoryView(zeros(UInt8, 2)), 0x01, LittleEndian())
-    @test_throws TypeError decode_all!(ImmutableMemoryView(zeros(UInt8, 2)), bytes, LittleEndian())
-    @test_throws TypeError load_every!(CursorReader(bytes), ImmutableMemoryView(zeros(UInt16, 2)), LittleEndian())
+    @test_throws TypeError decode_prefix!(ImmutableMemoryView(zeros(UInt8, 2)), bytes, LittleEndian())
+    @test_throws TypeError load_all!(CursorReader(bytes), ImmutableMemoryView(zeros(UInt16, 2)), LittleEndian())
     # Not memory at all
     @test_throws MethodError try_decode(0x01:0x05, UInt8, LittleEndian())
 
@@ -283,7 +283,7 @@ end
     end
     sum_indexed(ImmutableMemoryView(data))
     @test_allocs (@allocated sum_indexed(ImmutableMemoryView(data))) == 0
-    bulk_allocs(dst, mem) = @allocated decode_all!(dst, mem, BigEndian())
+    bulk_allocs(dst, mem) = @allocated decode_prefix!(dst, mem, BigEndian())
     dst = MemoryView(zeros(UInt32, 250))
     mem = ImmutableMemoryView(data)
     bulk_allocs(dst, mem)

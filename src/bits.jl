@@ -8,7 +8,7 @@ be [`codec_decode_invalid_type(T, enc)`](@ref codec_decode_invalid_type) for the
 `Invalid()`.
 
 This function is only called for types whose [`codec_scheme`](@ref) is
-[`BitsStorable()`](@ref BitsStorable).
+[`ValidatedBits()`](@ref ValidatedBits).
 It is only called when decoding, so a type that is only encoded need not implement it.
 
 `N` is the number of bytes of `T`.
@@ -24,7 +24,7 @@ to convert `bytes` to an `Unsigned` integer in native byte order.
 # Examples
 ```jldoctest
 primitive type Odd64 64 end
-Inscription.codec_scheme(::Type{Odd64}, ::Endianness) = Inscription.BitsStorable()
+Inscription.codec_scheme(::Type{Odd64}, ::Endianness) = Inscription.ValidatedBits()
 function Inscription.validate_bits(::Type{Odd64}, bytes::NTuple{8, UInt8})
     return isodd(Inscription.as_unsigned(bytes)) ? nothing : Inscription.Invalid()
 end
@@ -151,19 +151,62 @@ else
     bit_size(T::Type) = 8 * sizeof(T)
 end
 
-# Why T, whose `codec_scheme` with the byte order `enc` is `kind`, can't be a bits type,
-# or `nothing` if it can. See the docstring of `BitsLoadable` for the requirements. The reason is a tuple of the
-# parts of its message, e.g. strings and types, which `string` joins.
-# The checks of the layout of T only use Base reflection, so they are done when the
-# method is generated. The generated code only calls `codec_scheme` of the fields, each
-# with a constant type. So the result is constant-folded if those `codec_scheme` methods
-# are foldable, as the docstring of `codec_scheme` requires, without assuming it. The message
-# is not built here, since that prints types, whose `show` may be overloaded, which
-# would prevent folding.
-@generated function bits_type_error(
-        ::Type{T}, kind::BitsScheme, enc::Endianness
-    )::Union{Nothing, Tuple} where {T}
-    return Expr(:block, bits_type_error_checks(T)..., :(return nothing))
+# Keep reflection helpers before the generators that call them for Julia 1.11.
+# Where the bits type T has padding in the strictest layout of any platform, see
+# `is_padding_free`, or `nothing` if it has none. The padding is found in `S`, which is
+# T or the type of a field nested in T, and `reason` is a tuple of the parts of a message
+# saying where in `S` the padding is. This only uses Base reflection, so it can be used
+# in generators.
+function padding_error(T::Type)::Union{Nothing, Tuple{Type, Tuple}}
+    if isprimitivetype(T)
+        n_bits = bit_size(T)
+        n_bits % 8 == 0 && return nothing
+        return (T, ("its bit width ", n_bits, " is not a multiple of 8"))
+    end
+    # The offset of the next field in the strictest layout
+    offset = 0
+    for i in 1:fieldcount(T)
+        F = fieldtype(T, i)
+        name = string(fieldname(T, i))
+        if isprimitivetype(F)
+            n_bits = bit_size(F)
+            if !(n_bits ≥ 8 && ispow2(n_bits))
+                return (
+                    T, (
+                        "its field `", name, "` has the type `", F, "`, whose bit width ",
+                        n_bits, " is not a power of two of at least 8",
+                    ),
+                )
+            end
+        else
+            padding = padding_error(F)
+            padding === nothing || return padding
+        end
+        alignment = strictest_alignment(F)
+        if offset % alignment != 0
+            of_what = isprimitivetype(F) ? "its type `" : "the largest primitive field of its type `"
+            return (
+                T, (
+                    "its field `", name, "` follows ", offset, " bytes of other fields, which ",
+                    "is not a multiple of ", alignment, ", the size of ", of_what, F, "`",
+                ),
+            )
+        end
+        # This holds if every primitive type is aligned to at most its size
+        offset == fieldoffset(T, i) || return (T, ("it has padding before its field `", name, "`"))
+        offset += sizeof(F)
+    end
+    alignment = strictest_alignment(T)
+    if offset % alignment != 0
+        return (
+            T, (
+                "its fields have ", offset, " bytes, which is not a multiple of ", alignment,
+                ", the size of its largest primitive field",
+            ),
+        )
+    end
+    offset == sizeof(T) || return (T, ("it has padding at its end",))
+    return nothing
 end
 
 # The statements of the body of `bits_type_error` for T. The generated code refers to
@@ -239,9 +282,9 @@ function bits_type_error_checks(T::Type)::Vector{Any}
                         "`, whose `codec_scheme` with `", enc, "` is `", scheme_name($field_kind),
                         "`, so it is not encoded as its bits"
                     )
-                elseif kind isa BitsLoadable && !($field_kind isa BitsLoadable)
+                elseif kind isa RawBits && !($field_kind isa RawBits)
                     return tuple(
-                        "`", T, "` is `BitsLoadable`, but its field `", $name, "` has the type `",
+                        "`", T, "` is `RawBits`, but its field `", $name, "` has the type `",
                         $F, "`, which is `", scheme_name($field_kind), "`"
                     )
                 end
@@ -259,11 +302,26 @@ function bits_type_error_checks(T::Type)::Vector{Any}
     return checks
 end
 
+# Why T, whose `codec_scheme` with the byte order `enc` is `kind`, can't be a bits type,
+# or `nothing` if it can. See the docstring of `RawBits` for the requirements. The reason is a tuple of the
+# parts of its message, e.g. strings and types, which `string` joins.
+# The checks of the layout of T only use Base reflection, so they are done when the
+# method is generated. The generated code only calls `codec_scheme` of the fields, each
+# with a constant type. So the result is constant-folded if those `codec_scheme` methods
+# are foldable, as the docstring of `codec_scheme` requires, without assuming it. The message
+# is not built here, since that prints types, whose `show` may be overloaded, which
+# would prevent folding.
+@generated function bits_type_error(
+        ::Type{T}, kind::BitsScheme, enc::Endianness
+    )::Union{Nothing, Tuple} where {T}
+    return Expr(:block, bits_type_error_checks(T)..., :(return nothing))
+end
+
 """
     is_padding_free(T::Type)::Bool
 
 Return whether the bits type `T` is guaranteed to have no padding on any platform.
-This is one of the requirements for `T` to be [`BitsLoadable`](@ref) or [`BitsStorable`](@ref).
+This is one of the requirements for `T` to be [`RawBits`](@ref) or [`ValidatedBits`](@ref).
 Throw an `ArgumentError` if `T` is not a bits type, i.e. if `isbitstype(T)` is `false`.
 
 Since the alignment of types differs between platforms, `T` is checked against the
@@ -305,63 +363,6 @@ end
 
 @noinline function throw_not_bits_type(@nospecialize(T::Type))
     throw(ArgumentError(lazy"`$T` is not a bits type, so its padding is not defined"))
-end
-
-# Where the bits type T has padding in the strictest layout of any platform, see
-# `is_padding_free`, or `nothing` if it has none. The padding is found in `S`, which is
-# T or the type of a field nested in T, and `reason` is a tuple of the parts of a message
-# saying where in `S` the padding is. This only uses Base reflection, so it can be used
-# in generators.
-function padding_error(T::Type)::Union{Nothing, Tuple{Type, Tuple}}
-    if isprimitivetype(T)
-        n_bits = bit_size(T)
-        n_bits % 8 == 0 && return nothing
-        return (T, ("its bit width ", n_bits, " is not a multiple of 8"))
-    end
-    # The offset of the next field in the strictest layout
-    offset = 0
-    for i in 1:fieldcount(T)
-        F = fieldtype(T, i)
-        name = string(fieldname(T, i))
-        if isprimitivetype(F)
-            n_bits = bit_size(F)
-            if !(n_bits ≥ 8 && ispow2(n_bits))
-                return (
-                    T, (
-                        "its field `", name, "` has the type `", F, "`, whose bit width ",
-                        n_bits, " is not a power of two of at least 8",
-                    ),
-                )
-            end
-        else
-            padding = padding_error(F)
-            padding === nothing || return padding
-        end
-        alignment = strictest_alignment(F)
-        if offset % alignment != 0
-            of_what = isprimitivetype(F) ? "its type `" : "the largest primitive field of its type `"
-            return (
-                T, (
-                    "its field `", name, "` follows ", offset, " bytes of other fields, which ",
-                    "is not a multiple of ", alignment, ", the size of ", of_what, F, "`",
-                ),
-            )
-        end
-        # This holds if every primitive type is aligned to at most its size
-        offset == fieldoffset(T, i) || return (T, ("it has padding before its field `", name, "`"))
-        offset += sizeof(F)
-    end
-    alignment = strictest_alignment(T)
-    if offset % alignment != 0
-        return (
-            T, (
-                "its fields have ", offset, " bytes, which is not a multiple of ", alignment,
-                ", the size of its largest primitive field",
-            ),
-        )
-    end
-    offset == sizeof(T) || return (T, ("it has padding at its end",))
-    return nothing
 end
 
 # The number of bytes of the encoding of a bits type. The bit width of primitive types
@@ -502,7 +503,7 @@ end
 @inline function check_value(
         ::Type{T}, bytes::NTuple{N, UInt8}, e::Endianness
     )::Union{Nothing, Invalid} where {T, N}
-    codec_scheme(T, e) isa BitsStorable || return nothing
+    codec_scheme(T, e) isa ValidatedBits || return nothing
     if !isprimitivetype(T)
         result = check_fields(T, bytes, e)
         result === nothing || return result
@@ -528,7 +529,7 @@ end
     return Expr(:block, Expr(:meta, :inline), checks..., :(return nothing))
 end
 
-# The payload type of a BitsStorable type T, see `decode_invalid_type`: that of T itself,
+# The payload type of a ValidatedBits type T, see `decode_invalid_type`: that of T itself,
 # and those of its fields, if it is a struct. Generated, so it is constant-folded for any
 # number of fields. The generator only uses the layout of T.
 @generated function bits_decode_invalid_type(::Type{T}, e::Endianness) where {T}
@@ -555,11 +556,11 @@ end
 @inline function unsafe_decode_primitive(
         kind::BitsScheme, mem::MemoryView, offset::Int, ::Type{T}, e::Endianness
     )::Union{T, Invalid} where {T}
-    kind isa BitsLoadable && fills_bytes(T) && return unsafe_load_bits(mem, offset, T, e)
+    kind isa RawBits && fills_bytes(T) && return unsafe_load_bits(mem, offset, T, e)
     N = bits_encoded_size(T)
     if loads_as_raw(T)
         raw = unsafe_load_bits(mem, offset, uint_of_size(N), e)
-        if kind isa BitsStorable
+        if kind isa ValidatedBits
             # `raw` is in native byte order, so this is a no-op
             bytes = reinterpret(NTuple{N, UInt8}, raw)
             result = check_value(T, bytes, e)
@@ -568,7 +569,7 @@ end
         return Core.Intrinsics.bitcast(T, raw)
     end
     least_first = unsafe_load_bytes(mem, offset, Val(N), e)
-    if kind isa BitsStorable
+    if kind isa ValidatedBits
         bytes = NATIVE_ENDIAN === LittleEndian() ? least_first : reverse(least_first)
         result = check_value(T, bytes, e)
         result === nothing || return result
@@ -579,12 +580,12 @@ end
 @inline function unsafe_decode_struct(
         kind::BitsScheme, mem::MemoryView, offset::Int, ::Type{T}, e::Endianness
     )::Union{T, Invalid} where {T}
-    kind isa BitsLoadable && e === NATIVE_ENDIAN && return unsafe_load_at(mem, T, offset)
+    kind isa RawBits && e === NATIVE_ENDIAN && return unsafe_load_at(mem, T, offset)
     bytes = unsafe_load_at(mem, NTuple{sizeof(T), UInt8}, offset)
     if e !== NATIVE_ENDIAN
         bytes = swap_fields(T, bytes)
     end
-    if kind isa BitsStorable
+    if kind isa ValidatedBits
         result = check_value(T, bytes, e)
         result === nothing || return result
     end

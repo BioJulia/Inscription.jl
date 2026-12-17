@@ -17,12 +17,12 @@ makedocs(;
     # The API reference is deliberately a single page, so exempt it from the size limits
     format = Documenter.HTML(; size_threshold_ignore = ["reference.md"]),
     doctest = true,
-    # These two pages are recommended, you can add more as you wish
     pages = [
         "Inscription" => "index.md",
-        "Usage" => "usage.md",
-        "Examples" => "examples.md",
-        "Implementing a type" => "custom.md",
+        "Reading and writing values" => "usage.md",
+        "Choosing a codec" => "custom.md",
+        "Codec examples" => "examples.md",
+        "Working directly with buffers" => "performance.md",
         "Reference" => "reference.md",
     ],
     authors = "Jakob Nybo Andersen",

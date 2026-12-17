@@ -118,12 +118,12 @@ string_chars(bytes) = [(s[i], i) for s in (String(copy(bytes)),) for i in eachin
     for s in ("aé€😀", "\xc3A\x80\xff\xe2\x82\xf8\xc0\x80", String([hash(i) % UInt8 for i in 1:10_000]))
         chars = collect(s)
         dst = zeros(UInt8, ncodeunits(s))
-        @test encode_every!(MemoryView(dst), MemoryView(chars), UTF8()) == ncodeunits(s)
+        @test encode_all!(MemoryView(dst), MemoryView(chars), UTF8()) == ncodeunits(s)
         @test dst == codeunits(s)
     end
     # But, as for Strings, malformed Chars may merge when encoded one after another
     buf = zeros(UInt8, 2)
-    @test encode_every!(MemoryView(buf), MemoryView(['\xc3', '\xa9']), UTF8()) == 2
+    @test encode_all!(MemoryView(buf), MemoryView(['\xc3', '\xa9']), UTF8()) == 2
     @test first.(decode_chars(buf)) == ['é']
 
     s = "aé€😀 hello \xe2\x82 x"
@@ -164,7 +164,7 @@ end
     for max_fill in 1:3
         io = BoundedReader("aé€\xe2\x82!", 3; max_fill)
         dst = Vector{Char}(undef, 10)
-        @test load_all!(io, MemoryView(dst), UTF8()) == (5, ncodeunits("aé€\xe2\x82!"))
+        @test load_prefix!(io, MemoryView(dst), UTF8()) == (5, ncodeunits("aé€\xe2\x82!"))
         @test dst[1:5] == collect("aé€\xe2\x82!")
     end
 

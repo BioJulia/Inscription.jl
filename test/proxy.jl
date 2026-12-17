@@ -24,7 +24,7 @@
     @test is_err(try_decode(MemoryView(invalid), Nest, BigEndian()), InvalidData)
     @test is_err(try_load(CursorReader(invalid), Span, BigEndian()), InvalidData)
     valid = [0x00, 0x01, 0x00, 0x02]
-    @test decode_all!(MemoryView(Vector{Span}(undef, 3)), MemoryView([valid; valid; invalid]), BigEndian()) == (2, 8)
+    @test decode_prefix!(MemoryView(Vector{Span}(undef, 3)), MemoryView([valid; valid; invalid]), BigEndian()) == (2, 8)
     # The proxy decides the error kinds
     @test is_err(try_decode(MemoryView(valid[1:3]), Span, BigEndian()), Truncated)
     @test is_err(try_decode(MemoryView(UInt8[]), Span, BigEndian()), EndOfInput)
@@ -37,16 +37,16 @@
     # Bulk and IO
     spans = [Span(0x0001, 0x0002), Span(0x0003, 0x0004), Span(0x0005, 0x0005)]
     io = VecWriter()
-    store_every(io, MemoryView(spans), LittleEndian())
+    store_all(io, MemoryView(spans), LittleEndian())
     @test io.vec == reduce(vcat, [encoding(s, LittleEndian()) for s in spans])
     dst = Vector{Span}(undef, 3)
-    load_every!(CursorReader(io.vec), MemoryView(dst), LittleEndian())
+    load_all!(CursorReader(io.vec), MemoryView(dst), LittleEndian())
     @test dst == spans
     glyphs = Glyph.(collect("a€é"))
     buf = zeros(UInt8, 16)
-    @test encode_all!(MemoryView(buf), MemoryView(glyphs), UTF8()) == (3, 6)
+    @test encode_prefix!(MemoryView(buf), MemoryView(glyphs), UTF8()) == (3, 6)
     @test String(buf[1:6]) == "a€é"
-    @test decode_all!(MemoryView(Vector{Glyph}(undef, 3)), MemoryView(buf[1:6]), UTF8()) == (3, 6)
+    @test decode_prefix!(MemoryView(Vector{Glyph}(undef, 3)), MemoryView(buf[1:6]), UTF8()) == (3, 6)
 
     # `try_to_proxy` rejects values with `Invalid()`, also nested, in bulk and with IO
     e = BigEndian()
@@ -64,10 +64,10 @@
     end
     narrows = [Narrow(1), Narrow(2), Narrow(-1), Narrow(3)]
     buf = zeros(UInt8, 16)
-    @test encode_all!(MemoryView(buf), MemoryView(narrows), e) == (2, 4)
+    @test encode_prefix!(MemoryView(buf), MemoryView(narrows), e) == (2, 4)
     @test buf[1:4] == [0x00, 0x01, 0x00, 0x02]
     io = VecWriter()
-    @test store_all(io, narrows, e) == (2, 4)
+    @test store_prefix(io, narrows, e) == (2, 4)
     @test io.vec == [0x00, 0x01, 0x00, 0x02]
 
     # Proxies that can't be used
@@ -104,5 +104,5 @@
     catch e
         sprint(showerror, e)
     end
-    @test occursin("`codec_scheme(BitsEverywhere, UTF8())` is `BitsLoadable`, but only the `Endianness` encodings", err)
+    @test occursin("`codec_scheme(BitsEverywhere, UTF8())` is `RawBits`, but only the `Endianness` encodings", err)
 end
