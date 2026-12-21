@@ -45,7 +45,7 @@ string_chars(bytes) = [(s[i], i) for s in (String(copy(bytes)),) for i in eachin
 
     # Exactly the same as String iteration. The decoder only tells apart classes of bytes:
     # ASCII, continuation bytes, lead bytes of each length, and invalid lead bytes. So,
-    # test every byte at each position of an encoding of each length, to check where
+    # test every byte at each position of an encoded Char of each length, to check where
     # the classes start and end...
     for b in 0x00:0xff, encoded in ([0xc3, 0xa9], [0xe2, 0x82, 0xac], [0xf0, 0x9f, 0x98, 0x80])
         for pos in eachindex(encoded)
@@ -88,7 +88,7 @@ string_chars(bytes) = [(s[i], i) for s in (String(copy(bytes)),) for i in eachin
             else
                 @test n == ncodeunits(c)
                 @test buf[1:n] == codeunits(string(c))
-                # Doesn't write past the encoding when the buffer is shorter than 4
+                # Doesn't write past the encoded Char when the buffer is shorter than 4
                 len < 4 && @test all(==(0xaa), buf[(n + 1):end])
                 @test try_decode_n(MemoryView(buf[1:n]), Char, UTF8()) === (c, n)
             end

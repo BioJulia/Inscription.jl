@@ -2,7 +2,7 @@
     try_load(io::AbstractBufReader, ::Type{T}, enc::Encoding)::Union{T, DecodeError}
 
 Load a value of type `T` from `io`, and consume its bytes.
-If the data does not hold a complete, valid encoding of a `T`, return a
+If the data does not hold a complete, valid encoded `T`, return a
 [`DecodeError`](@ref).
 
 A failed load consumes nothing.
@@ -46,10 +46,10 @@ The `DecodeErrorKind` in the thrown error is given by this table
 
 | Situation                                     | Result                              |
 |:--------------------------------------------- |:----------------------------------- |
-| Complete, valid encoding available            | the value; its bytes are consumed   |
+| Complete, valid encoded value available       | the value; its bytes are consumed   |
 | EOF with no bytes left                        | `DecodeError(EndOfInput)`           |
-| EOF partway through an encoding               | `DecodeError(Truncated)`            |
-| Invalid encoding                              | `DecodeError(InvalidData)`, with the payload of the codec's `Invalid` |
+| EOF partway through an encoded value          | `DecodeError(Truncated)`            |
+| Invalid encoded value                         | `DecodeError(InvalidData)`, with the payload of the codec's `Invalid` |
 """
 @inline function try_load(io::AbstractBufReader, ::Type{T}, enc::Encoding)::Union{T, DecodeError} where {T}
     result = try_load_fast(io, T, enc)
@@ -149,17 +149,17 @@ end
     try_load_exact(io::AbstractBufReader, nbytes::Integer, ::Type{T}, enc::Encoding)::Union{T, DecodeError}
 
 Load a value of type `T` from the next `nbytes` bytes of `io`, which must be exactly one
-encoding of a `T`, as for [`try_decode_exact`](@ref). On success, consume the `nbytes`
+encoded `T`, as for [`try_decode_exact`](@ref). On success, consume the `nbytes`
 bytes. Otherwise, return a [`DecodeError`](@ref) and consume nothing.
 
 Use it to load a value whose size is known from the data, such as a field with a length
 prefix, or a column of a fixed width. Unlike [`try_load`](@ref), it waits for no more
-than `nbytes` bytes, and doesn't need the codec to find the end of the encoding.
+than `nbytes` bytes, and doesn't need the codec to find the end of the encoded value.
 
 The error kind is:
 * `EndOfInput` if `io` is at EOF;
 * `Truncated` if `io` reaches EOF before `nbytes` bytes;
-* otherwise, the error of `try_decode_exact` for the `nbytes` bytes. Since an encoding
+* otherwise, the error of `try_decode_exact` for the `nbytes` bytes. Since an encoded `T`
   is at most [`max_encoded_size(T, enc)`](@ref max_encoded_size) bytes, a larger
   `nbytes` always gives an error.
 
@@ -231,7 +231,7 @@ If `x` can't be encoded with `enc`, return an [`EncodeError`](@ref) of kind
 `InvalidValue`, and consume nothing.
 
 Throw an `IOError` of kind `BufferTooShort` if the writer cannot supply the space
-requested by the codec, including temporary space. A shorter encoding may fit even
+requested by the codec, including temporary space. A shorter encoded value may fit even
 when the writer cannot provide [`max_output_size`](@ref) bytes. An `Invalid` result
 is final. If the codec first needs more space to decide, a capacity error can occur
 before it detects an invalid value.
@@ -330,8 +330,8 @@ end
         result isa Int && return result
         # A codec that breaks its contract may ask for no more bytes than the buffer has
         needed = max(result.needed, length(buffer) + 1)
-        # Growing doesn't wait for anything, so at least double the buffer, such that the
-        # encodings of all attempts take linear time. A writer with a limited buffer may
+        # Growing doesn't wait for anything, so at least double the buffer, such that
+        # encoding in all attempts takes linear time in total. A writer with a limited buffer may
         # have room for `needed` bytes, but not for twice the buffer.
         is_expandable(typeof(io)) && (needed = max(needed, 2 * length(buffer)))
         # At the limit encode_start uses encode_full, which rejects TooShort.

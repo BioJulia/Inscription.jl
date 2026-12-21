@@ -73,7 +73,7 @@
     @test try_encode!(MemoryView(buf), 2, ('a', 'λ'), Latin1()) == EncodeError(InvalidValue)
     @test buf == [0xaa, 0x61, 0xaa, 0xaa, 0xaa]
     @test_error EncodeError(InvalidValue) encode!(MemoryView(buf), 2, ('b', 'λ'), Latin1())
-    # When there is too little space, only bytes the encoding would cover are written
+    # When there is too little space, only bytes the encoded value would cover are written
     buf = fill(0xaa, 3)
     @test try_encode!(MemoryView(buf), 3, ('a', 'b'), Latin1()) == EncodeError(InsufficientSpace)
     @test_throws LightBoundsError encode!(MemoryView(buf), 3, ('a', 'b'), Latin1())
@@ -255,9 +255,9 @@ end
     e = LittleEndian()
     for x in values
         T = typeof(x)
-        # The encodings of the elements, one after another
-        bytes = encoding(x, e)
-        @test bytes == reduce(vcat, (encoding(y, e) for y in x))
+        # The encoded elements, one after another
+        bytes = encoded_bytes(x, e)
+        @test bytes == reduce(vcat, (encoded_bytes(y, e) for y in x))
         @test max_encoded_size(T, e) == sum(y -> max_encoded_size(typeof(y), e), x) == length(bytes)
         @test try_encode!(SCRATCH, x, e) == length(bytes)
         @test try_decode_n(MemoryView([bytes; 0xff]), T, e) === (x, length(bytes))

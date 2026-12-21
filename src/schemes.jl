@@ -46,8 +46,8 @@ A type `T` can be `RawBits` if:
 * If `T` is a struct, all its fields must be `RawBits`
 * `T` must have no padding on any platform, i.e. [`is_padding_free(T)`](@ref is_padding_free)
   must be `true`.See [`is_padding_free(T)`](@ref is_padding_free) for details.
-* Its [`NATIVE_ENDIAN`](@ref) encoding is the same as its in-memory representation,
-  i.e. for `x::T`, the encoding is exactly equal to `reinterpret(UInt8, [x])`.
+* Encoded with [`NATIVE_ENDIAN`](@ref), it is the same as its in-memory representation,
+  i.e. for `x::T`, the encoded bytes are exactly equal to `reinterpret(UInt8, [x])`.
 * Every bit pattern is a valid `T`.
 
 ## `ValidatedBits`
@@ -92,7 +92,7 @@ codec_decode_invalid_type(::Type{T}, ::E) = ...
 ```
 
 Any type can be `Proxy`, but it only makes sense to implement if `T` can be
-easily created from / used to create a `P`, which already has an encoding.
+easily created from / used to create a `P`, which already has a codec for `E`.
 
 ## `Manual`
 The fallback codec.
@@ -122,7 +122,7 @@ abstract type CodecScheme end
 """
     Manual() <: CodecScheme
 
-The default [`CodecScheme`](@ref): the codec of a type with an encoding is implemented by hand.
+The default [`CodecScheme`](@ref): the codec for a type and an encoding is implemented by hand.
 
 See [`CodecScheme`](@ref), [`Encoding`](@ref).
 """
@@ -215,7 +215,7 @@ Try constructing a `T` from `p::P`, when `codec_scheme(T, ::E) == Proxy{P}()`.
 This method should be implemented only when the `CodecScheme` of `(T, E)` has been chosen as `Proxy{P}`.
 
 Return an [`Invalid`](@ref) if `p` can't be converted to a `T`.
-Decoding a `T` then fails with `InvalidData`, even though the bytes are a valid encoding of a `P`.
+Decoding a `T` then fails with `InvalidData`, even though the bytes are a valid encoded `P`.
 The type of its payload must be
 [`codec_decode_invalid_type(T, E())`](@ref codec_decode_invalid_type).
 

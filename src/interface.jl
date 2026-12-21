@@ -85,12 +85,12 @@ end
 """
     try_decode_next(mem, i::Integer, ::Type{T}, enc::Encoding)::Union{Tuple{T, Int}, DecodeError}
 
-Like [`try_decode`](@ref), but return the value together with the index after its
-encoding, which is where the next value starts.
+Like [`try_decode`](@ref), but return the value together with the index after the
+encoded value, which is where the next value starts.
 `mem` is converted to `ImmutableMemoryView{UInt8}`.
 
-This is meant for decoding a sequence of values, in particular of types whose encodings
-vary in size, such as `Char` with [`UTF8`](@ref). Like `try_decode`, it ignores
+This is meant for decoding a sequence of values, in particular of types whose encoded
+values vary in size, such as `Char` with [`UTF8`](@ref). Like `try_decode`, it ignores
 `@inbounds`.
 
 # Examples
@@ -159,13 +159,13 @@ end
     try_decode_exact(mem, [i::Integer,] ::Type{T}, enc::Encoding)::Union{T, DecodeError}
 
 Like [`try_decode`](@ref), but the bytes from `i` (default: 1) to the end of `mem` must
-be exactly one encoding of a `T`. If the encoding ends before the end of `mem`, return a
+be exactly one encoded `T`. If the encoded value ends before the end of `mem`, return a
 [`DecodeError`](@ref) of kind `TrailingData`.
 
 This function is useful when you need *a priori* information to determine when the
-encoding ends. For example, when decoding the decimal string `"12"` to a `UInt8`,
-this could be the concatenated encodings for `0x01`, then `0x02`, or the encoding
-of `UInt8(12)`.
+encoded value ends. For example, when decoding the decimal string `"12"` to a `UInt8`,
+this could be the encoded `0x01` followed by the encoded `0x02`, or the encoded
+`UInt8(12)`.
 
 See also [`try_load_exact`](@ref).
 
@@ -241,14 +241,14 @@ Return the number of bytes written, or an [`EncodeError`](@ref).
 
 The error kind is:
 * `InsufficientSpace` if the bytes from `i` to the end of `mem` are too few for the
-  encoding of `x`;
+  encoded `x`;
 * `InvalidValue` if `x` can't be encoded with `enc`. Then the error may have a payload
   that tells why, see [`EncodeError`](@ref).
 
 On error, up to [`max_output_size(T, enc)`](@ref max_output_size) bytes starting
 at `i`, within `mem`, may have been written. Their contents are unspecified.
 
-On success, only the bytes of the encoding are written, no extra bytes.
+On success, only the encoded bytes of `x` are written, no extra bytes.
 
 To support your own type, implement a codec, see [`Encoding`](@ref).
 

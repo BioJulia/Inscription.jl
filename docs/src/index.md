@@ -1,11 +1,31 @@
 # Inscription.jl
 
-Inscription reads and writes individual values in byte arrays and [BufferIO](https://github.com/BioJulia/BufferIO.jl)
-streams. You choose the encoding explicitly. The same encoding works in memory and on a stream.
+Inscription.jl provides fast, zero-allocation abstractions for reading and writing values to byte arrays (via [MemoryViews.jl](https://github.com/BioJulia/MemoryViews.jl)) or to I/O (via [BufferIO.jl](https://github.com/BioJulia/BufferIO.jl)).
 
-## Read and write a value
+It can be considered a more powerful version of Base's `read(::IO, T)`, `write(::IO, ::T)`, or a safer `unsafe_load`/`unsafe_store!`.
+Alternatively, it can be viewed as an extension that allows writing arbitrary values of any type into the buffers provided by BufferIO.jl.
 
-Here are two ways to round-trip the little-endian bytes of a `UInt32`.
+You might want to use this package if you find yourself:
+* Using `unsafe_load`, `unsafe_store!` a lot,
+* Care about how much `write(::IO, ::Float32)` allocates or the speed of `print(::IO, ::Int32)` is,
+* Find yourself writing non-`UInt8` data into `Vector{UInt8}`s for IO performance reasons.
+
+You probably don't need this package if:
+* Mostly do I/O by writing strings or raw arrays e.g. to log files,
+* Read/write specific formats like JSON, in which case you should use a package specific to that format.
+
+The major design goals of this package are:
+1. High performance. The abstractions of this package should be roughly on par with manual implementations using pointer operations and `reinterpret`. Users should rarely be discouraged from using Inscription abstractions due to performance.
+2. Present a hard-to-misuse API. Inscription APIs avoid making important behaviour implicit, such as platform endianness, platform-dependent struct padding, or performance traps due to slow fallback definitions. It attempts to guide users away from bugs.
+
+Explicit **non**-goals of this package are:
+1. A simple API. This package prefers semantically consistent, precise, efficient, and hard-to-misuse APIs over easy APIs.
+2. Reading/writing values of any type automatically via introspection, like Serialization.jl does.
+3. Reading/writing nested types like nested dicts, common in e.g. JSON, TOML and BSON formats.
+4. Support for any specific format like JSON or CSV. Instead, this package is for generic I/O of individual values, and can be used to implement formats.
+
+## Quickstart
+### Roundtrip `UInt32` to/from buffer
 
 ```jldoctest
 using Inscription, BufferIO
@@ -14,48 +34,57 @@ x = UInt32(0x01020304)
 
 bytes = zeros(UInt8, 4)
 encode!(bytes, x, LE)
-@assert decode(bytes, UInt32, LE) == x
-
-writer = VecWriter()
-store(writer, x, LE)
-reader = CursorReader(writer.vec)
-@assert load(reader, UInt32, LE) == x
-
-bytes == writer.vec == [0x04, 0x03, 0x02, 0x01]
+decode(bytes, UInt32, LE) == x
 
 # output
 
 true
 ```
 
-## Choose an operation
+### Roundtrip `UInt32` to/from BufferIO type
+```jldoctest
+using Inscription, BufferIO
+const LE = LittleEndian()
+
+writer = VecWriter()
+store(writer, x, LE)
+reader = CursorReader(writer.vec)
+load(reader, UInt32, LE) == x
+
+# output
+
+true
+```
+
+### Choose the appropriate operation
 
 | Task | Byte array | BufferIO |
 |:-----|:-----------|:---------|
 | Read one value | [`decode`](@ref) | [`load`](@ref) |
 | Write one value | [`encode!`](@ref) | [`store`](@ref) |
-| Read successive variable-length values | [`decode_next`](@ref) returns the next index | [`load`](@ref) advances the reader |
-| Require exactly one value in a field | [`decode_exact`](@ref) | [`load_exact`](@ref) with a byte count |
+| Read successive variable-length values | [`decode_next`](@ref) | [`load`](@ref) |
+| Require exactly one value in a field | [`decode_exact`](@ref) | [`load_exact`](@ref) |
 | Handle a failed read | [`try_decode`](@ref) | [`try_load`](@ref) |
 | Handle a failed write | [`try_encode!`](@ref) | [`try_store`](@ref) |
 | Fill an array or throw | [`decode_all!`](@ref) | [`load_all!`](@ref) |
 | Write an entire array or throw | [`encode_all!`](@ref) | [`store_all`](@ref) |
 
-* [Read and write values](usage.md) covers indices, field boundaries, error recovery and [partial bulk operations](@ref bulk-operations).
-* [Choose a codec](custom.md) to support a custom type or encoding. The [examples](examples.md) include a binary header and decimal integers.
-* [Work directly with buffers](performance.md) when you need explicit control over bounds checks and consumption.
+## Definitions of main concepts
+When reading to and from a buffer, we use the terms *encoding* and *decoding*, as in `encode_all!`. When reading from an `IOBuffer` type or writing to one, we use the terms *loading* and *storing*, as in `load_all!`.
 
-## When to use Inscription
+A value such as `0x1234 :: UInt16` can be written in multiple different ways, for example:
+* `0x12 0x34`, in big endian encoding
+* `0x34 0x12` in little endian encoding
+* `0x34 0x36 0x36 0x30` in ASCII decimal with no leading zeros
 
-Inscription is designed for low-allocation I/O where you might otherwise reach for
-pointer operations or `reinterpret`. It uses [MemoryViews](https://github.com/BioJulia/MemoryViews.jl)
-to access contiguous storage and BufferIO to manage buffers. A failed scalar load
-leaves the reader positioned at the start of the value.
+We call these three different *encodings*, and the byte sequence the encoded value.
 
-A format parser can use Inscription to read the fields of a header. The parser
-decides which fields to read, how to interpret them and how to represent nested
-containers. Each custom type needs an explicit representation. Inscription does
-not automatically serialize object graphs or preserve references.
+To read and write a custom type, users must define how a given type reads or writes its values under a given encoding.
+The set of methods defining this is called an *codec*.
 
-Each encoding occupies a positive whole number of bytes. For fields that share
-a byte, [unpack the fields together](@ref packed-fields).
+For convenience, some codecs can be automatically implemented, while others must be manually implemented. The different ways of implementing a codec is called a *codec scheme*.
+
+## Where to go next
+* [Reading and writing values](usage.md) to learn how to read and write individual or bulk values of types with encodings that are already supported by Inscription, such as `Char`, `UInt32` or `Float64`.
+
+* [Implementing a codec](custom.md) to learn how to add support for a new type, or to encode an already existing type with a new encoding.

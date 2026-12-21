@@ -499,7 +499,7 @@ function _store_chunk(
     return result
 end
 
-# Grow only if the first encoding needs more space. Invalid is final.
+# Grow only if encoding the first element needs more space. Invalid is final.
 function store_chunk_short(io::AbstractBufWriter, src::MemoryView, enc::Encoding)
     n = encode_retry(io, (@inbounds src[1]), enc)
     n isa EncodeError && return BulkFailure(0, 0, n)

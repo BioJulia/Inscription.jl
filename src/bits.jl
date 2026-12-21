@@ -365,24 +365,24 @@ end
     throw(ArgumentError(lazy"`$T` is not a bits type, so its padding is not defined"))
 end
 
-# The number of bytes of the encoding of a bits type. The bit width of primitive types
+# The number of bytes of an encoded value of a bits type. The bit width of primitive types
 # has been checked to be a multiple of 8 by `bits_type_error`.
 bits_encoded_size(T::Type) = isprimitivetype(T) ? bit_size(T) ÷ 8 : sizeof(T)
 
-# Whether the bits of T fill its in-memory bytes, so that its memory is its encoding,
+# Whether the bits of T fill its in-memory bytes, so that its memory is the encoded T,
 # up to byte order. Since Julia 1.14, the size of e.g. a 24-bit primitive type is rounded
 # up to 4 bytes, and it is loaded with a 4-byte load. Structs that are bits types have
 # no padding, as checked by `bits_type_error`.
 fills_bytes(T::Type) = !isprimitivetype(T) || bit_size(T) == 8 * sizeof(T)
 
-# Whether an array of T is its encoding, up to byte order: the bits of T fill its bytes,
+# Whether the memory of an array of T is its encoded elements, up to byte order: the bits of T fill its bytes,
 # and the elements of arrays have no gaps between them. Before Julia 1.14, `sizeof`
 # excluded the padding that the internal `Base.aligned_sizeof` includes, so e.g. a 24-bit
 # primitive type has a size of 3 bytes, but its elements in arrays are 4 bytes apart.
 # Julia 1.14 merged the two. `Base.elsize` is the public way to get the padded size.
 is_dense_bits(T::Type) = fills_bytes(T) && Base.elsize(Memory{T}) == sizeof(T)
 
-# Whether the encoding of the primitive type T is exactly as wide as an unsigned integer,
+# Whether an encoded value of the primitive type T is exactly as wide as an unsigned integer,
 # so that its bits can be loaded as that integer with one load, and checked before a T
 # is made from them.
 loads_as_raw(T::Type) = bits_encoded_size(T) in (1, 2, 4, 8, 16)

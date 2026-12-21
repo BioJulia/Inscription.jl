@@ -23,7 +23,7 @@
     @test load_all!(io, MemoryView(dst)[1:3], UTF8()) == 5
     @test dst[1:3] == ['a', 'b', '€']
 
-    # A codec decided by the byte after its encoding waits for that byte, but not more
+    # A codec decided by the byte after the encoded value waits for that byte, but not more
     @test load(StallingReader([[0x31, 0x32], [0x20]]), UInt8, Decimal()) === 0x0c
     @test_throws ErrorException load(StallingReader([[0x31, 0x32]]), UInt8, Decimal())
     @test load(StallingReader([[0x32, 0x35], [0x35]]), UInt8, Decimal()) === 0xff
@@ -161,7 +161,7 @@
         inputs = [rand(UInt8, m + 1) for _ in 1:(is_utf8 ? 100 : 5)]
         if is_utf8
             for bytes in inputs
-                # Mostly bytes that can continue an encoding, so that the codec needs to
+                # Mostly bytes that can continue an encoded value, so that the codec needs to
                 # see several bytes
                 for j in 2:length(bytes)
                     rand() < 0.7 && (bytes[j] = rand(0x80:0xbf))
@@ -170,7 +170,7 @@
             end
         end
         # Random bytes are mostly invalid for some types
-        push!(inputs, [encoding(x, e); rand(UInt8)])
+        push!(inputs, [encoded_bytes(x, e); rand(UInt8)])
         for bytes in inputs, l in 0:length(bytes)
             prefix = bytes[1:l]
             result = partial(prefix, T, e)

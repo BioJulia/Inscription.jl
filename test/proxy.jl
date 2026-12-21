@@ -8,13 +8,13 @@
 
     # Encoded as the proxy
     for e in (LittleEndian(), BigEndian())
-        @test encoding(Span(0x0102, 0x0304), e) == encoding((0x0102, 0x0304), e)
-        @test encoding(Sparse(0x01, 0x02030405), e) == encoding((0x01, 0x02030405), e)
-        @test encoding(Nest(Span(0x0102, 0x0304)), e) == encoding((0x0102, 0x0304), e)
+        @test encoded_bytes(Span(0x0102, 0x0304), e) == encoded_bytes((0x0102, 0x0304), e)
+        @test encoded_bytes(Sparse(0x01, 0x02030405), e) == encoded_bytes((0x01, 0x02030405), e)
+        @test encoded_bytes(Nest(Span(0x0102, 0x0304)), e) == encoded_bytes((0x0102, 0x0304), e)
     end
-    @test encoding(Glyph('€'), UTF8()) == codeunits("€")
-    @test encoding(Wrapped('é'), UTF8()) == codeunits("é")
-    @test encoding(Wrapped('é'), Latin1()) == [0xe9]
+    @test encoded_bytes(Glyph('€'), UTF8()) == codeunits("€")
+    @test encoded_bytes(Wrapped('é'), UTF8()) == codeunits("é")
+    @test encoded_bytes(Wrapped('é'), Latin1()) == [0xe9]
     @test decode(MemoryView([0x00, 0x01, 0x00, 0x02]), Span, BigEndian()) === Span(0x0001, 0x0002)
     @test try_decode_next(MemoryView("é!"), 1, Glyph, UTF8()) === (Glyph('é'), 3)
 
@@ -38,7 +38,7 @@
     spans = [Span(0x0001, 0x0002), Span(0x0003, 0x0004), Span(0x0005, 0x0005)]
     io = VecWriter()
     store_all(io, MemoryView(spans), LittleEndian())
-    @test io.vec == reduce(vcat, [encoding(s, LittleEndian()) for s in spans])
+    @test io.vec == reduce(vcat, [encoded_bytes(s, LittleEndian()) for s in spans])
     dst = Vector{Span}(undef, 3)
     load_all!(CursorReader(io.vec), MemoryView(dst), LittleEndian())
     @test dst == spans
@@ -50,9 +50,9 @@
 
     # `try_to_proxy` rejects values with `Invalid()`, also nested, in bulk and with IO
     e = BigEndian()
-    @test encoding(Narrow(0x0102), e) == [0x01, 0x02]
+    @test encoded_bytes(Narrow(0x0102), e) == [0x01, 0x02]
     @test decode(MemoryView([0x01, 0x02]), Narrow, e) === Narrow(0x0102)
-    @test encoding(NestNarrow(Narrow(0x0102)), e) == [0x01, 0x02]
+    @test encoded_bytes(NestNarrow(Narrow(0x0102)), e) == [0x01, 0x02]
     for bad in (Narrow(-1), NestNarrow(Narrow(65536)), (0x01, Narrow(-1)))
         @test try_encode!(MemoryView(zeros(UInt8, 8)), bad, e) == EncodeError(InvalidValue)
         @test try_encode!(MemoryView(zeros(UInt8, 3)), bad, e) == EncodeError(InvalidValue)

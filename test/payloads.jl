@@ -244,7 +244,7 @@ end
 @testset "Showing payloads" begin
     err = try_decode(MemoryView("999"), UInt8, Digits())
     @test sprint(showerror, err) ==
-        "DecodeError: Invalid data: the bytes are not a valid encoding of the requested type (payload: Overflow)"
+        "DecodeError: Invalid data: the bytes are not a valid encoded value of the requested type (payload: Overflow)"
     # How the kinds are shown depends on what is imported
     @test repr(err) == "DecodeError{ParseError}($(repr(InvalidData)), Overflow)"
     @test repr(DecodeError(Truncated)) == "DecodeError($(repr(Truncated)))"
