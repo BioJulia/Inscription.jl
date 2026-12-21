@@ -1,17 +1,30 @@
 # Reading and writing values
 
-## Read from a byte array
+### Throwing versus nonthrowing functions
+Most functions have an equivalent `try_*` version, e.g. `load` versus `try_load`.
+When encountering an `EncodeError` or `DecodeError`, the former throws it whereas the latter returns it.
+Below, where such a split exists, I will be showing the throwing versions.
 
-Use [`decode`](@ref) to read a value at a one-based byte index. The index defaults
-to 1. [`encode!`](@ref) writes into existing storage and returns the byte count.
+I recommend defaulting to using the throwing version, unless you want to explicitly handle errors at the callsite. The throwing versions are faster on the happy path, and more user friendly.
+
+For the functions reading or writing via BufferIO, errors that stem from the underlying I/O are thrown, even from the `try_*` functions. This is because it is not practically feasible to handle e.g. filesystem errors at the level of Inscription.jl.
+However, end-of-file is not thrown as an error, since that constitutes normal operations of the I/O.
+
+### Encode and decode to/from byte arrays
+Read a value from a byte array with [`decode`](@ref),
+and store a value into a byte array with [`encode!`](@ref).
 
 ```jldoctest
 using Inscription
 const LE = LittleEndian()
 
 bytes = zeros(UInt8, 6)
+
+# Encode two numbers
 n = encode!(bytes, 1, UInt16(42), LE)
 encode!(bytes, 1 + n, UInt32(1000), LE)
+
+# Decode them again
 (decode(bytes, UInt16, LE), decode(bytes, 3, UInt32, LE))
 
 # output
@@ -19,14 +32,33 @@ encode!(bytes, 1 + n, UInt32(1000), LE)
 (0x002a, 0x000003e8)
 ```
 
-Inscription views contiguous arrays through `MemoryView`. For strings and their
-code units, explicitly construct a `MemoryView` once and reuse it. This avoids
-allocating a new memory header on every call.
+### Read and write from an I/O type
 
-## Walk variable-length data
+[`load`](@ref) reads from a BufferIO `AbstractBufReader`, advances the reader, and returns the value.
+[`store`](@ref) writes into a `AbstractBufWriter`, advances the writer, and returns the number of bytes written.
 
-[`decode_next`](@ref) returns `(value, next_index)`. Pass that index directly to
-the next call. The number of bytes read is the difference between the two indices.
+```jldoctest
+using Inscription, BufferIO
+const BE = BigEndian()
+
+writer = VecWriter()
+store(writer, UInt16(2), BE)
+store(writer, 'ø', UTF8())
+
+reader = CursorReader(writer.vec)
+@assert load(reader, UInt16, BE) == 2
+load(reader, Char, UTF8()) == 'ø'
+
+# output
+
+true
+```
+
+### Read variable-length data
+For data with variable length byte sequence encodings, it may not be possible to choose the correct array index using [`decode`](@ref).
+Consider a sequence of UTF8-encoded `Char`. The first one is encoded at index 1, but since a `Char` may be encoded in between 1 to 4 bytes in the UTF8 encoding, the second `Char` chould start at any index between 2 and 5.
+
+To solve this, use [`decode_next`](@ref), which returns `(value, next_index)`, where `next_index` is the index immediately after the end of the encoded value:
 
 ```jldoctest
 using Inscription
@@ -42,183 +74,139 @@ b, j = decode_next(bytes, i, Char, UTF8())
 ('a', 2, 'ø', 4)
 ```
 
-[`UTF8`](@ref) follows Julia string iteration. A malformed sequence can produce
-a malformed `Char`, including at EOF. Check `isvalid(c)` if your format requires
-valid Unicode characters.
+### Read variable-length data with a priori known size
+Consider a hypothetical encoding of integers into ASCII decimal, e.g. `123` becomes the bytes of the string "123".
+The encoded value "123" could be read as:
+1. The single integer `123`
+2. The two integers `12` and `3`
+3. The two integers `1` and `23`
+4. The three integers `1`, `2` and `3`
 
-## Read and write a stream
+Disambiguating these requires knowing the size of each value beforehand.
+The functions [`decode_exact`](@ref) and [`load_exact`](@ref) can be used to load from exactly `n` bytes of a byte array or I/O respectively.
 
-[`load`](@ref) takes a BufferIO `AbstractBufReader` and advances it by one value.
-[`store`](@ref) takes an `AbstractBufWriter` and returns the number of bytes written.
-Use consecutive calls to process fields in order.
+Below, I read the UTF8 character `"é"` as two malformed UTF8 characters of 1 byte each:
 
 ```jldoctest
-using Inscription, BufferIO
-const BE = BigEndian()
+using Inscription
+using BufferIO: CursorReader
 
-writer = VecWriter()
-store(writer, UInt16(2), BE)
-store(writer, 'ø', UTF8())
+io = CursorReader("é") # 0xc3 0xa9, in UTF8
+a = load_exact(io, 1, Char, UTF8())
+b = load_exact(io, 1, Char, UTF8())
 
-reader = CursorReader(writer.vec)
-n = load(reader, UInt16, BE)
-load_exact(reader, n, Char, UTF8()) == 'ø'
+(a, b)
 
 # output
 
-true
+('\xc3', '\xa9')
 ```
 
-### Require exactly one value
+## [Bulk operations](@id bulk-operations)
+When reading or writing whole arrays of values, it may be much faster to process them in bulk.
 
-When a field has a known width, [`load_exact`](@ref) limits the decoder to that
-many bytes. In the example above, a length of two followed by two ASCII characters
-would give `TrailingData`. The length prefix has already been consumed. The two
-field bytes remain available after the failed load.
+### Process whole arrays or throw
+The following functions throw `EncodeError` or `DecodeError` if they are encountered. The functions below expect to process the entirety of one of their input arrays - e.g. `decode_all!` expects to fill an array of `T`s. If there is not enough data, the functions below will throw.
 
-In memory, [`decode_exact`](@ref) checks the entire suffix from the starting index.
-Pass a view of the field if more data follows it. A plain `decode` allows trailing bytes.
+* [`decode_all!`](@ref): Decode elements from a byte array into an array of eltype `T`, until the destination is filled.
+* [`encode_all!`](@ref): Encode elements from an array of eltype `T` into a byte array, until the source has been fully encoded.
+* [`load_all!`](@ref): Load elements into an array of eltype `T` from an `AbstractBufReader` until the array is full.
+* [`store_all`](@ref): Write every element from an array of eltype `T` into an `AbstractBufWriter`.
 
-## Recover from an error
-
-Use a scalar `try_` function when you want to handle a data error yourself.
-For example, the following reader contains a complete integer and one leftover byte.
-The failed second load leaves that byte available.
-
-```jldoctest
-using Inscription, BufferIO
-const LE = LittleEndian()
-
-reader = CursorReader([0x01, 0x00, 0x02])
-first_value = load(reader, UInt16, LE)
-result = try_load(reader, UInt16, LE)
-@assert result isa DecodeError && result.kind === DecodeErrorKinds.Truncated
-(first_value, load(reader, UInt8, LE))
-
-# output
-
-(0x0001, 0x02)
-```
-
-[`DecodeError`](@ref) distinguishes `EndOfInput` (no bytes left), `Truncated`
-(incomplete value), `InvalidData` and `TrailingData`. [`EncodeError`](@ref)
-distinguishes `InvalidValue` and `InsufficientSpace`. For invalid data or values,
-`err.payload` may give a codec-specific reason such as integer overflow. It
-defaults to `nothing`.
-
-The other scalar variants are [`try_decode`](@ref), [`try_decode_next`](@ref),
-[`try_decode_exact`](@ref), [`try_load_exact`](@ref), [`try_encode!`](@ref) and
-[`try_store`](@ref). Check for an error before destructuring a result.
-Inside a function, [`@?`](@ref) can return the error early.
-
-## [Choose a bulk operation](@id bulk-operations)
-
-| Goal | Memory | BufferIO | Result |
-|:-----|:-------|:---------|:-------|
-| Process the whole array or throw | [`decode_all!`](@ref), [`encode_all!`](@ref) | [`load_all!`](@ref), [`store_all`](@ref) | Bytes |
-| Process the longest valid prefix that fits | [`decode_prefix!`](@ref), [`encode_prefix!`](@ref) | [`load_prefix!`](@ref), [`store_prefix`](@ref) | (Elements, bytes) or [`BulkFailure`](@ref) |
-| Let the buffer determine the chunk size | — | [`load_chunk!`](@ref), [`store_chunk`](@ref) | (Elements, bytes) or [`BulkFailure`](@ref) |
-
-Check `result isa BulkFailure` before unpacking a pair. On failure,
-`result.elements` and `result.bytes` count only completed elements and their
-bytes. The original error is available as `result.error`, including any codec
-payload. An empty request succeeds with `(0, 0)` for all prefix and chunk
-operations. Use [`@?`](@ref) to return a whole failure from a function when
-its counts already describe the progress you want to report.
-
-### Fill or write an entire array
-
-For memory operations, pass the destination first. For BufferIO, pass the reader
-or writer first. The element array determines the number of values to process.
-A successful read may leave trailing bytes.
+Below, an array is round-tripped through a byte array, and through BufferIO:
 
 ```jldoctest
 using Inscription, BufferIO
 const LE = LittleEndian()
 
 values = UInt16[1, 2, 3]
+
+# Through a byte array
 bytes = zeros(UInt8, 6)
 encode_all!(bytes, values, LE)
-dst = similar(values)
-decode_all!(dst, bytes, LE)
-@assert dst == values
+decoded = zeros(UInt16, 3)
+decode_all!(decoded, bytes, LE)
+@assert decoded == values
 
+# Through BufferIO
 writer = VecWriter()
 store_all(writer, values, LE)
-load_all!(CursorReader(writer.vec), dst, LE)
+loaded = zeros(UInt16, 3)
+load_all!(CursorReader(writer.vec), loaded, LE)
+loaded == values
 
 # output
 
-6
+true
 ```
 
-### Read as much as possible
+### Process whole arrays, returning exceptions if encountered
+Just like the scalar functions have `try_*` variants which returns errors as values instead of throwing them, bulk operations has `*_prefix` functions.
+These are not called `try_*`, because a bulk operation may process elements successfully before encountering an error. Hence, even on error, these functions may read/writen some elements.
 
-A reader can reach EOF between elements or partway through one. This
-example accepts a final short batch only at a clean end of input. It throws
-on truncated or invalid data, leaving the failing element in the reader.
+The error is returned as [`BulkFailure`](@ref) - a type which stores the number of successfully read/written elements, as well as the exception encountered.
+Like the `try_*` functions, underlying I/O errors are not caught, so these functions may still throw.
+
+* [`decode_prefix!`](@ref): Read from a byte array into an array of eltype `T` 
+* [`encode_prefix!`](@ref): Write from an array of eltype `T` into a byte array
+* [`load_prefix!`](@ref): Load elements from `AbstractBufReader` into an array of eltype `T`.
+* [`store_prefix`](@ref): Write elements from an array of eltype `T` into an `AbstractBufWriter`.
+
+Below, [`decode_prefix!`](@ref) decodes `Bool`s until it meets the byte `0x07`, which is not a valid encoded `Bool`.
+The elements before the invalid one are still decoded into the destination:
+
+```jldoctest
+using Inscription
+
+bytes = [0x01, 0x00, 0x07, 0x01]
+dst = zeros(Bool, 4)
+result = decode_prefix!(dst, bytes, LittleEndian())
+if result isa BulkFailure
+    println("Decoded ", result.elements, " elements before error:")
+    showerror(stdout, result.error)
+    println()
+end
+dst[1:2]
+
+# output
+
+Decoded 2 elements before error:
+DecodeError: Invalid data: the bytes are not a valid encoded value of the requested type
+2-element Vector{Bool}:
+ 1
+ 0
+```
+
+### Process in chunks
+When reading or writing from `AbstractBufReader` or `AbstractBufWriter`, it is usually more efficient to read in chunks sized to the I/O's buffer size.
+The functions [`load_chunk!`](@ref) and [`store_chunk`](@ref) reads or writes an implementation-defined chunk, though never zero. Like the `*_prefix` function, they return [`BulkFailure`](@ref) if a `DecodeError` or `EncodeError` is encountered.
+
+Below, [`load_chunk!`](@ref) is used to load an unknown number of values until the reader reaches EOF.
+Each chunk is loaded into a reusable buffer and then copied out:
 
 ```jldoctest
 using Inscription, BufferIO
+const BE = BigEndian()
 
-function read_batch!(reader, dst)
-    result = load_prefix!(reader, dst, LittleEndian())
+reader = CursorReader(UInt8[0x00, 0x01, 0x00, 0x02, 0x00, 0x03])
+buffer = zeros(UInt16, 2)
+values = UInt16[]
+while true
+    result = load_chunk!(reader, buffer, BE)
     if result isa BulkFailure
-        result.error.kind === DecodeErrorKinds.EndOfInput || throw(result.error)
-        return result.elements
+        append!(values, view(buffer, 1:result.elements))
+        result.error.kind === DecodeErrorKinds.EndOfInput && break
+        throw(result.error)
     end
-    return result[1]
+    (n_elements, _) = result
+    append!(values, view(buffer, 1:n_elements))
 end
-
-dst = Vector{UInt16}(undef, 3)
-n = read_batch!(CursorReader([0x01, 0x00, 0x02, 0x00]), dst)
-dst[1:n]
+values
 
 # output
 
-2-element Vector{UInt16}:
+3-element Vector{UInt16}:
  0x0001
  0x0002
+ 0x0003
 ```
-
-### Process one chunk at a time
-
-Use chunk operations when processing can start as soon as some values are
-available. A short nonempty chunk can simply reflect the buffer boundary.
-Process those elements and continue. If the codec detects an invalid element,
-the chunk returns `BulkFailure` even if earlier elements succeeded. A reader
-reports `EndOfInput` when no bytes remain for the first requested element.
-A partial encoding at EOF can instead give `Truncated`.
-
-```jldoctest
-using Inscription, BufferIO
-
-reader = CursorReader([0x01, 0x02, 0x00])
-dst = Vector{Bool}(undef, 3)
-result = load_chunk!(reader, dst, LittleEndian())
-@assert result isa BulkFailure && result.error.kind === DecodeErrorKinds.InvalidData
-(result.elements, result.bytes, dst[1], position(reader))
-
-# output
-
-(1, 1, true, 1)
-```
-
-## Common pitfalls
-
-* **Count versus index.** Add the byte count from `encode!` to the current
-  index. Assign the index from `decode_next` directly.
-* **Partial progress.** A failed scalar load or store commits no bytes for that
-  value. Earlier successful calls and bulk elements stay committed, even when
-  an `_all` operation throws.
-* **Memory writes.** A failed encode can change bytes in the destination.
-  Keep a separate copy if you need to restore them. Bulk source and destination
-  arrays must not overlap.
-* **Exceptions.** Invalid indices and I/O failures can still throw from `try_`,
-  prefix and chunk operations. A writer needs room for the space the codec
-  requests, including temporary space. For example, a one-byte buffer
-  suffices for ASCII with [`UTF8`](@ref). See
-  [`try_store`](@ref) for buffering requirements.
-* **Validation.** Check [`UTF8`](@ref) semantics before assuming that every
-  decoded character is valid. For custom types, check the
-  [codec implementation rules](@ref codec-pitfalls).

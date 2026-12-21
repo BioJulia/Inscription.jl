@@ -1,11 +1,11 @@
 @testset "Indices" begin
     # Decoding at an index is decoding from the slice. The indices of one input cover
     # every number of remaining bytes, from none to more than `max_encoded_size`. Random
-    # bytes are mostly invalid for some types, so valid encodings are tested too.
+    # bytes are mostly invalid for some types, so valid encoded values are tested too.
     for (T, e, x0) in CODEC_CASES
         m = max_encoded_size(T, e)
         len = 2m + 1
-        for bytes in (rand(UInt8, len), rand(UInt8, len), first(repeat(encoding(x0, e), len), len))
+        for bytes in (rand(UInt8, len), rand(UInt8, len), first(repeat(encoded_bytes(x0, e), len), len))
             mem = MemoryView(bytes)
             for i in 1:(len + 1)
                 expected = try_decode_n(mem[i:end], T, e)
@@ -98,7 +98,7 @@
 end
 
 @testset "encode! and try_encode!" begin
-    # The error of a too short `mem` reports the indices the encoding needed
+    # The error of a too short `mem` reports the indices that encoding needed
     error_message(f) =
     try
         f()
@@ -118,7 +118,7 @@ end
     @test occursin("collection[7]", error_message(() -> encode!(MemoryView(v), 7, 0x01, BigEndian())))
     @test occursin("collection[7]", error_message(() -> try_encode!(MemoryView(v), 7, 'a', UTF8())))
     @test v == zeros(UInt8, 5)
-    # Only the bytes of the encoding are written, and nothing when it doesn't fit
+    # Only the encoded bytes are written, and nothing when it doesn't fit
     for (x, e) in (
             ('a', UTF8()), ('é', UTF8()), ('€', UTF8()), ('😀', UTF8()),
             (0x0102, BigEndian()), (true, CBool()), (Header(1, 2, 3, 4), LittleEndian()),
@@ -141,7 +141,7 @@ end
             @test all(==(0xaa), buf[(n_bytes + 1):end])
         end
     end
-    # The same as `try_encode!` when the encoding fits
+    # The same as `try_encode!` when the encoded value fits
     for (x, e) in ((0x0102, BigEndian()), ('€', UTF8()), (true, CBool()), (Header(1, 2, 3, 4), LittleEndian()))
         a = zeros(UInt8, 9)
         b = zeros(UInt8, 9)
@@ -161,7 +161,7 @@ end
     @test try_decode_exact(MemoryView([0x02, 0x00]), Bool, LittleEndian()) == DecodeError(InvalidData)
     @test_error DecodeError(TrailingData) decode_exact(MemoryView([0x01, 0x02, 0x03]), UInt16, BigEndian())
     @test_error DecodeError(InvalidData) decode_exact(MemoryView([0x02, 0x00]), Bool, LittleEndian())
-    # Variable-length encodings
+    # Variable-length encoded values
     @test try_decode_exact(MemoryView("€"), Char, UTF8()) === '€'
     @test try_decode_exact(MemoryView("€a"), Char, UTF8()) == DecodeError(TrailingData)
     @test try_decode_exact(MemoryView("a€"), 2, Char, UTF8()) === '€'

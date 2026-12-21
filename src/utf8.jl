@@ -17,7 +17,7 @@ codec_decode_invalid_type(::Type{Char}, ::UTF8) = Union{}
     return ((u & 0x00c0c0c0) ⊻ 0x00808080) >> (8 * (4 - n)) == 0
 end
 
-# Follows `iterate(::String)` exactly, see the docstring of `UTF8`. The encoding ends at
+# Follows `iterate(::String)` exactly, see the docstring of `UTF8`. The encoded `Char` ends at
 # the first byte that is not a continuation byte, or at the length that the lead byte
 # allows. If the input ends before either, the bytes so far are a malformed Char.
 @inline function codec_try_decode(input::DecodeInput, ::Type{Char}, ::UTF8)

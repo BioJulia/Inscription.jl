@@ -45,7 +45,7 @@
     @test store_chunk(VecWriter(), [0x01], LittleEndian()) == (1, 1)
     @test store_prefix(VecWriter(), [0x01], LittleEndian()) == (1, 1)
 
-    # Variable-length encodings
+    # Variable-length encoded values
     s = "aé€😀\xe2\x82"
     dst = Vector{Char}(undef, 10)
     @test is_failure(decode_prefix!(MemoryView(dst), MemoryView(s), UTF8()), length(s), ncodeunits(s), EndOfInput)
@@ -94,7 +94,7 @@ end
     @test_error DecodeError(InvalidData) decode_all!(MemoryView(dst), MemoryView([0x01, 0x00, 0x02, 0x01]), LittleEndian())
     @test dst[1:2] == [true, false]
 
-    # Variable-length encodings
+    # Variable-length encoded values
     s = "aé€😀\xe2\x82"
     dst = Vector{Char}(undef, length(s))
     @test decode_all!(MemoryView(dst), MemoryView(s), UTF8()) == ncodeunits(s)

@@ -13,6 +13,17 @@ Explicit **non**-goals of this package are:
 3. Reading/writing nested types like nested dicts, common in e.g. JSON, TOML and BSON formats.
 4. Support for any specific format like JSON or CSV. Instead, this package is for generic I/O of individual values, and can be used to implement formats.
 
+## Terminology
+Use these terms consistently in code, comments, docs and error messages:
+
+* **Encoding**: the rules that map values to and from bytes, i.e. an `Encoding` such as `UTF8`. Never use the noun for the resulting bytes.
+* **Encoded value**, or "encoded `T`": the bytes that one value is encoded to. Use "encoded bytes" when their contents matter.
+* **Encode** / **decode**: the act, e.g. "when encoding a `T`".
+* **Codec**: the implementation for one pair of a type and an `Encoding`.
+* **In-memory representation**: how Julia stores a value. Do not use "representation" for encodings or encoded values.
+* **`Endianness` encodings**: `LittleEndian` and `BigEndian`.
+* **Format**: a file or container format, such as JSON or BAM. Not an encoding.
+
 ## Code Conventions
 Performance is very important for this codebase.
 

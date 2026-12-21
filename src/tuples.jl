@@ -1,5 +1,5 @@
-# Tuples with the byte-order encodings. A tuple is encoded as the encodings of its
-# elements, one after another, without padding.
+# Tuples with the `Endianness` encodings. An encoded tuple is its encoded elements,
+# one after another, without padding.
 #
 # If the tuple type satisfies the requirements of a bits struct, see `RawBits`, that
 # is its memory representation, up to byte order. Then it is a bits type: `RawBits`
@@ -102,7 +102,7 @@ end
 # The elements are decoded with `decode_field`, which passes on the input after each
 # element. On the fast path, the input of each element is known to hold its
 # `max_encoded_size` bytes when the codec is compiled, also after elements whose
-# encodings vary in size. With partial input, the result is decided when an element
+# encoded values vary in size. With partial input, the result is decided when an element
 # fails, or all elements are decided.
 @generated function tuple_try_decode(input::DecodeInput, ::Type{T}, enc::Endianness) where {T}
     return tuple_body(

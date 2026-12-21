@@ -81,11 +81,11 @@ On error, return [`TooShort`](@ref), or an [`Invalid`](@ref)
 as `try_encode(output, x, enc)`. Propagate them with [`@?`](@ref).
 
 Do not add methods to this function. It is intended to be used in the implementation
-of [`codec_try_encode!`](@ref) for types whose encoding contains the encodings of other
-types. For example, a struct with two fields may encode each of the fields, tab-separated.
+of [`codec_try_encode!`](@ref) for types whose encoded values contain encoded values of
+other types. For example, a struct with two fields may encode each of the fields, tab-separated.
 
 # Examples
-A pair of `Char`s, encoded as their concatenated UTF-8 encodings. Since these vary in
+A pair of `Char`s, encoded one after another in UTF-8. Since encoded `Char`s vary in
 size, the second one is encoded into `rest`, which starts after the first one:
 
 ```jldoctest

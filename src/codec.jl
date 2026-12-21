@@ -1,7 +1,7 @@
 """
     max_encoded_size(::Type{T}, enc::Encoding)::Union{Int, Unbounded}
 
-Upper bound on the number of bytes of any encoding of a value of type `T` with `enc`,
+Upper bound on the size in bytes of any encoded `T` with `enc`,
 or [`Unbounded()`](@ref Unbounded) if there is none.
 
 This bound includes decoder lookahead and is also sufficient for encoding.
@@ -74,7 +74,7 @@ val_size(f, x, ::Type{T}, enc::Encoding) where {T} = throw_max_size_error(f, T, 
     )
 end
 
-# Whether `len` bytes are known to hold any encoding of a T. Never so for unbounded types.
+# Whether `len` bytes are known to hold any encoded T. Never so for unbounded types.
 @inline function holds_any(len::Int, ::Type{T}, enc::Encoding)::Bool where {T}
     N = max_encoded_size(T, enc)
     return N isa Int && len ≥ N
@@ -177,7 +177,7 @@ will not invalidate the view.
 `TooShort` should generally not be manually constructed. Instead, propagate it when
 it's returned from the functions reading `input`.
 
-Return `Invalid{P}` when the data is known to not begin with a valid encoding of `T`.
+Return `Invalid{P}` when the data is known to not begin with a valid encoded `T`.
 `P` is given by [`codec_decode_invalid_type`](@ref). You can also return an `Invalid{Q}`
 with `Q <: P`.
 For example, if a codec has `String <: P` defined via
@@ -251,7 +251,7 @@ if these bytes are needed. Avoid returning `TooShort` in other situations. You m
 `TooShort` should generally not be manually constructed. Instead, propagate it when
 it's returned from the functions writing to `output`.
 
-`Invalid` works like for [`codec_try_decode`](@ref): return `Invalid` if `x` has no valid encoding.
+`Invalid` works like for [`codec_try_decode`](@ref): return `Invalid` if `x` can't be encoded.
 This must be of type `Invalid{Q}`, where `Q <: P`, where `P` is
 [`codec_encode_invalid_type(T, E())`](@ref codec_encode_invalid_type)`.
 Thus, the returned `Invalid` contains a payload of type `Q`, which can be used to signal

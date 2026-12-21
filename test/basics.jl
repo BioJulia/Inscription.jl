@@ -159,7 +159,7 @@ end
     @test max_encoded_size(Fruit, LittleEndian()) == 2
 end
 
-# Test a bits type T whose encoding in little-endian is `le`, and whose value has the low
+# Test a bits type T whose encoded value in little-endian is `le`, and whose value has the low
 # bits `value`.
 function test_odd_bits(T, le::Vector{UInt8}, value)
     n = length(le)
@@ -218,7 +218,7 @@ end
 end
 
 HAS_NARROW && @testset "Primitive types narrower than whole bytes" begin
-    # Rejected by the byte-order encodings
+    # Rejected by the Endianness encodings
     for T in (U22, U5, U30, S12), e in (LittleEndian(), BigEndian())
         @test_throws ArgumentError max_encoded_size(T, e)
         @test_throws ArgumentError try_decode(MemoryView(zeros(UInt8, 8)), T, e)

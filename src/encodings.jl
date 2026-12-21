@@ -1,24 +1,24 @@
 """
     abstract type Encoding end
 
-`Encoding` are zero-sized trait structs used to signal how one value
-of a given type `T` is encoded to a given encoding, i.e. sequence of bytes,
-and decoded from the encodings.
+An `Encoding` defines how values are mapped to and from bytes.
+Its subtypes are zero-sized trait structs.
 
-Thus, reading and writing behaviour is governed by the pair `(T, enc::Encoding)`.
-Such an implementation over a pair is called a "codec".
+Reading and writing behaviour is governed by the pair `(T, enc::Encoding)`.
+The implementation for such a pair is called a "codec".
+The bytes that a codec maps a value to are called the "encoded value", or the encoded `T`.
 Inscription's functions like `load`, `store_prefix`, `decode_all!`,
 etc. use the codecs as their inner kernel.
 
 Users are free to define their own `Encoding`s and implement codecs for them.
 
 Two `Encoding`s are special: [`LittleEndian`](@ref) and [`BigEndian`](@ref),
-together referred to as Endian `Encoding`s (`Endianness`).
+together referred to as the [`Endianness`](@ref) encodings.
 Conceptually, these signal loading and storing the raw bits of the value of `T`.
 For example, encoding the `UInt32` `0x01020304` in `LittleEndian` encodes it
 to the following bytes `[0x04, 0x03, 0x02, 0x01]`.
 
-Codecs for Endian `Encoding`s can be automatically implemented by declaring the type
+Codecs for the `Endianness` encodings can be automatically implemented by declaring the type
 [`RawBits`](@ref) or [`ValidatedBits`](@ref), and a type can be encoded as another
 type with any encoding by declaring a [`Proxy`](@ref). See [`CodecScheme`](@ref).
 
@@ -91,9 +91,9 @@ UTF8, with the following notable behaviour:
 * A `Char` which could never be decoded according to the above rules, such as
   `reinterpret(Char, typemax(UInt32))`, can not be encoded and will give an 
   [`EncodeError`](@ref) of kind `InvalidValue`.
-* The concatenated encoding of multiple invalid `Char`s may be
-  decoded as one valid `Char`. E.g. the concatenated encoding of `'\\xc3'`
-  followed by `'\\xb8'` is `[0xc3, 0xb8]`, which decodes as `'ø'`.
+* Multiple invalid `Char`s, encoded one after another, may be
+  decoded as one valid `Char`. E.g. encoding `'\\xc3'` followed by `'\\xb8'`
+  gives `[0xc3, 0xb8]`, which decodes as `'ø'`.
 
 # Examples
 ```jldoctest
@@ -112,8 +112,8 @@ struct UTF8 <: Encoding end
 """
     Unbounded()
 
-Marker struct that signals an encoding has no, or a large, upper limit on
-number of encoded bytes, e.g. for null-terminated strings.
+Marker struct that signals a codec has no, or a large, upper limit on
+the size of an encoded value, e.g. for null-terminated strings.
 
 This signals that when loading from an `AbstractBufReader`, Inscription should
 not attempt to buffer the maximal size up front.

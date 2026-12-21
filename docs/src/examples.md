@@ -1,6 +1,6 @@
 # Codec examples
 
-Each example defines one representation and uses the ordinary I/O functions.
+Each example defines one codec and uses the ordinary I/O functions.
 See [Choosing a codec](custom.md) for the requirements of each scheme.
 
 ## [Read a binary header with RawBits](@id header-example)
@@ -76,8 +76,8 @@ EvenInteger(4)
 
 ## [Omit struct padding with a Proxy](@id proxy-example)
 
-The fields of `Padded` occupy nine bytes on the wire. A tuple encodes the
-fields in order and omits any padding in their Julia representation.
+The fields of `Padded` occupy nine bytes when encoded. A tuple encodes the
+fields in order and omits any padding in their in-memory representation.
 
 ```jldoctest
 using Inscription

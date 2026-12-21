@@ -1,4 +1,4 @@
-# Types whose encodings have no maximal size
+# Types whose encoded values have no maximal size
 
 # Terminated by a NUL byte. `NUL_READS` counts the bytes its codec looks at.
 struct NulTerminated
@@ -248,7 +248,7 @@ end
         @test dst == xs
         @test NUL_READS[] ≤ 2 * length(bytes)
     end
-    # Reading byte by byte, no byte after the encoding is read
+    # Reading byte by byte, no byte after the encoded value is read
     trickle = Trickle([bytes; 0x01], 1, 1)
     load(BufReader(trickle), NulTerminated, e)
     @test trickle.pos == 1002

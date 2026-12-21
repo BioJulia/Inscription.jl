@@ -20,10 +20,10 @@ module DecodeErrorKinds
     The input ended partway through an encoded value.
 
     ### [`DecodeErrorKinds.InvalidData`](@ref)
-    The bytes are not a valid encoding of a value of the requested type.
+    The bytes are not a valid encoded value of the requested type.
 
     ### [`DecodeErrorKinds.TrailingData`](@ref)
-    A value was decoded, but the input continues after its encoding, where the input
+    A value was decoded, but the input continues after the encoded value, where the input
     should hold exactly one encoded value. Only returned or thrown by the functions
     that decode exactly, such as [`try_decode_exact`](@ref Inscription.try_decode_exact)
     and [`try_load_exact`](@ref Inscription.try_load_exact).
@@ -145,7 +145,7 @@ function Base.showerror(io::IO, err::DecodeError)
     elseif kind === Truncated
         "Truncated input: the input ended partway through an encoded value"
     elseif kind === InvalidData
-        "Invalid data: the bytes are not a valid encoding of the requested type"
+        "Invalid data: the bytes are not a valid encoded value of the requested type"
     elseif kind === TrailingData
         "Trailing data: the input continues after the encoded value"
     else
@@ -205,7 +205,7 @@ module EncodeErrorKinds
 
     Current kinds:
     ### [`EncodeErrorKinds.InsufficientSpace`](@ref)
-    The memory to encode into is too short for the encoding of the value.
+    The memory to encode into is too short for the encoded value.
     The codec may have written a partial value. Only returned by [`try_encode!`](@ref Inscription.try_encode!):
     [`encode!`](@ref Inscription.encode!) throws a `LightBoundsError` instead.
 
@@ -297,7 +297,7 @@ Base.hash(x::EncodeError, h::UInt) = hash(x.payload, hash(x.kind, hash(EncodeErr
 function Base.showerror(io::IO, err::EncodeError)
     kind = err.kind
     str = if kind === InsufficientSpace
-        "Insufficient space: the memory is too short for the encoding of the value"
+        "Insufficient space: the memory is too short for the encoded value"
     elseif kind === InvalidValue
         "Invalid value: the value can't be encoded with the encoding"
     else
@@ -360,8 +360,8 @@ TooShort() = TooShort(0)
     Invalid()
 
 
-Returned by [`codec_try_decode`](@ref) when the input is not a valid encoding,
-or by [`codec_try_encode!`](@ref) when the input does not have an encoding.
+Returned by [`codec_try_decode`](@ref) when the input is not a valid encoded value,
+or by [`codec_try_encode!`](@ref) when the value can't be encoded.
 
 The payload is of type `P`, which is 
 [`codec_decode_invalid_type(T, E())`](@ref codec_decode_invalid_type) when decoding, or

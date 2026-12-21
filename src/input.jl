@@ -54,7 +54,7 @@ end
     return decode_bits(kind, mem, T, enc)
 end
 
-# Decode a bits type T from the start of `mem`, which must hold its encoding
+# Decode a bits type T from the start of `mem`, which must hold an encoded T
 @inline function decode_bits(
         kind, mem::ImmutableMemoryView{UInt8}, ::Type{T}, enc::Endianness
     )::Union{Tuple{T, Int}, Invalid} where {T}
@@ -191,14 +191,14 @@ On error, return [`TooShort`](@ref) or [`Invalid`](@ref) as `try_decode(input, T
 Propagate them with [`@?`](@ref).
 
 Do not add methods to this function. It is intended to be used in the implementation
-of [`codec_try_decode`](@ref) for types whose encoding contains the encodings of other
-types. For example, a struct with two fields may encode each of the fields, tab-separated.
+of [`codec_try_decode`](@ref) for types whose encoded values contain encoded values of
+other types. For example, a struct with two fields may encode each of the fields, tab-separated.
 
 Since this function reads `input`, it may invalidate previous views obtained from `input`,
 see [`DecodeInput`](@ref) for details.
 
 # Examples
-A pair of `Char`s, decoded as their concatenated UTF-8 encodings. Since these vary in
+A pair of `Char`s, encoded one after another in UTF-8. Since encoded `Char`s vary in
 size, the second one is decoded from `rest`, which starts after the first one:
 
 ```jldoctest

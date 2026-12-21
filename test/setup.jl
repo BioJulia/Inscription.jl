@@ -429,7 +429,7 @@ Inscription.try_to_proxy(x::Span, ::Endianness) = (x.lo, x.hi)
 function Inscription.try_from_proxy(::Type{Span}, (lo, hi)::NTuple{2, UInt16}, ::Endianness)
     return lo ≤ hi ? Span(lo, hi) : Invalid()
 end
-# Has padding in memory, but not in its encoding
+# Has padding in memory, but not when encoded
 struct Sparse
     a::UInt8
     b::UInt32
@@ -437,7 +437,7 @@ end
 Inscription.codec_scheme(::Type{Sparse}, ::Endianness) = Proxy{Tuple{UInt8, UInt32}}()
 Inscription.try_to_proxy(x::Sparse, ::Endianness) = (x.a, x.b)
 Inscription.try_from_proxy(::Type{Sparse}, (a, b)::Tuple{UInt8, UInt32}, ::Endianness) = Sparse(a, b)
-# Encodings of varying size, with an encoding other than the byte orders
+# Encoded values of varying size, with an encoding other than the byte orders
 struct Glyph
     c::Char
 end
@@ -451,7 +451,7 @@ end
 Inscription.codec_scheme(::Type{Nest}, ::Endianness) = Proxy{Span}()
 Inscription.try_to_proxy(x::Nest, ::Endianness) = x.s
 Inscription.try_from_proxy(::Type{Nest}, s::Span, ::Endianness) = Nest(s)
-# A proxy for every encoding, which works for the encodings of the proxy
+# A proxy for every encoding, which works for the encodings that the proxy has a codec for
 struct Wrapped
     c::Char
 end
@@ -705,7 +705,7 @@ Inscription.codec_scheme(::Type{BoolValidated8}, ::Endianness) = ValidatedBits()
 Inscription.validate_bits(::Type{BoolValidated8}, bytes::NTuple{1, UInt8}) = !iszero(bytes[1])
 
 # The bytes `x` encodes to
-encoding(x, e) = (buf = zeros(UInt8, max_encoded_size(typeof(x), e)); buf[1:encode!(buf, x, e)])
+encoded_bytes(x, e) = (buf = zeros(UInt8, max_encoded_size(typeof(x), e)); buf[1:encode!(buf, x, e)])
 
 # A type, an encoding and a value of the type, for each kind of codec. The tests of
 # properties that every codec has use these. The byte orders share their codecs, so they
