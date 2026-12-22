@@ -255,8 +255,6 @@ function try_from_proxy end
 
 const BitsScheme = Union{RawBits, ValidatedBits}
 
-proxy_type(::Proxy{P}) where {P} = P
-
 # Whether the scheme is a proxy whose type and encoding have a `BitsScheme`, directly or
 # through more proxies. Then all encoded values have the same size. It's not enough that the
 # proxy type is a bits type: e.g. encoded `Char`s vary in size with `UTF8`.
@@ -410,16 +408,22 @@ Nothing
 ```
 """
 @inline function decode_invalid_type(::Type{T}, enc::Encoding)::Type where {T}
-    scheme = codec_kind(T, enc)
-    return if scheme isa RawBits
-        Union{}
-    elseif scheme isa ValidatedBits
-        bits_decode_invalid_type(T, enc)
-    elseif scheme isa Proxy
-        Union{codec_decode_invalid_type(T, enc)::Type, decode_invalid_type(proxy_type(scheme), scheme.enc)}
-    else
-        codec_decode_invalid_type(T, enc)::Type
-    end
+    return decode_invalid_type_of(codec_kind(T, enc), T, enc)
+end
+
+# These recurse through nested proxies by dispatching on the scheme. If the recursive
+# function instead looks up the scheme itself, and it has first been compiled for an unknown
+# T, as by a dynamic call, then Julia fails to infer it for nested proxies.
+@inline decode_invalid_type_of(::RawBits, ::Type, ::Encoding) = Union{}
+@inline function decode_invalid_type_of(::ValidatedBits, ::Type{T}, enc::Encoding) where {T}
+    return bits_decode_invalid_type(T, enc)
+end
+@inline function decode_invalid_type_of(::Manual, ::Type{T}, enc::Encoding) where {T}
+    return codec_decode_invalid_type(T, enc)::Type
+end
+@inline function decode_invalid_type_of(scheme::Proxy{P}, ::Type{T}, enc::Encoding) where {P, T}
+    inner = decode_invalid_type_of(codec_kind(P, scheme.enc), P, scheme.enc)
+    return Union{codec_decode_invalid_type(T, enc)::Type, inner}
 end
 
 """
@@ -440,14 +444,16 @@ from the codec scheme of `T`, and from [`codec_encode_invalid_type`](@ref):
 * [`Manual`](@ref): `codec_encode_invalid_type(T, enc)`.
 """
 @inline function encode_invalid_type(::Type{T}, enc::Encoding)::Type where {T}
-    scheme = codec_kind(T, enc)
-    return if scheme isa BitsScheme
-        Union{}
-    elseif scheme isa Proxy
-        Union{codec_encode_invalid_type(T, enc)::Type, encode_invalid_type(proxy_type(scheme), scheme.enc)}
-    else
-        codec_encode_invalid_type(T, enc)::Type
-    end
+    return encode_invalid_type_of(codec_kind(T, enc), T, enc)
+end
+
+@inline encode_invalid_type_of(::BitsScheme, ::Type, ::Encoding) = Union{}
+@inline function encode_invalid_type_of(::Manual, ::Type{T}, enc::Encoding) where {T}
+    return codec_encode_invalid_type(T, enc)::Type
+end
+@inline function encode_invalid_type_of(scheme::Proxy{P}, ::Type{T}, enc::Encoding) where {P, T}
+    inner = encode_invalid_type_of(codec_kind(P, scheme.enc), P, scheme.enc)
+    return Union{codec_encode_invalid_type(T, enc)::Type, inner}
 end
 
 # `x`, returned by `f` when decoding or encoding a T with `enc`, as an `Invalid` of the

@@ -795,3 +795,14 @@ end
 # Whether `@inbounds` elides `@boundscheck` blocks. `--check-bounds=yes`, which `Pkg.test`
 # uses, keeps them.
 const ELIDES_BOUNDSCHECKS = Base.JLOptions().check_bounds != 1
+
+# Infer the traits for an unknown type before anything else, as a dynamic call may do in user
+# code. This must not affect how they are inferred for known types, which the tests of
+# inference check. It has to run first, since Julia caches the results of inference.
+for f in (
+            Inscription.decode_invalid_type, Inscription.encode_invalid_type,
+            max_encoded_size, max_output_size,
+        ),
+        E in (LittleEndian, BigEndian, Encoding)
+    Base.return_types(f, (Type, E))
+end
