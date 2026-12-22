@@ -1,16 +1,16 @@
 # Reading and writing values
 
 ### Throwing versus nonthrowing functions
-Most functions have an equivalent `try_*` version, e.g. `load` versus `try_load`.
-When encountering an `EncodeError` or `DecodeError`, the former throws it whereas the latter returns it.
-Below, where such a split exists, I will be showing the throwing versions.
+Most functions have an equivalent `try_*` version, e.g. [`load`](@ref) versus [`try_load`](@ref).
+When encountering an [`EncodeError`](@ref) or [`DecodeError`](@ref), the former throws it, whereas the latter returns it.
+Below, where such a split exists, I will show the throwing versions.
 
-I recommend defaulting to using the throwing version, unless you want to explicitly handle errors at the callsite. The throwing versions are faster on the happy path, and more user friendly.
+I recommend defaulting to the throwing versions, unless you want to explicitly handle errors at the call site. The throwing versions are faster on the happy path, and more user-friendly.
 
-For the functions reading or writing via BufferIO, errors that stem from the underlying I/O are thrown, even from the `try_*` functions. This is because it is not practically feasible to handle e.g. filesystem errors at the level of Inscription.jl.
-However, end-of-file is not thrown as an error, since that constitutes normal operations of the I/O.
+For the functions that read or write via BufferIO, errors that stem from the underlying I/O are thrown, even from the `try_*` functions. This is because it is not feasible to handle e.g. filesystem errors at the level of Inscription.jl.
+However, reaching the end of the file is not an I/O error, since that is part of normal operation. It is instead reported as a `DecodeError`.
 
-### Encode and decode to/from byte arrays
+### Encode to and decode from byte arrays
 Read a value from a byte array with [`decode`](@ref),
 and store a value into a byte array with [`encode!`](@ref).
 
@@ -32,10 +32,10 @@ encode!(bytes, 1 + n, UInt32(1000), LE)
 (0x002a, 0x000003e8)
 ```
 
-### Read and write from an I/O type
+### Read from and write to an I/O type
 
 [`load`](@ref) reads from a BufferIO `AbstractBufReader`, advances the reader, and returns the value.
-[`store`](@ref) writes into a `AbstractBufWriter`, advances the writer, and returns the number of bytes written.
+[`store`](@ref) writes into a BufferIO `AbstractBufWriter`, advances the writer, and returns the number of bytes written.
 
 ```jldoctest
 using Inscription, BufferIO
@@ -55,8 +55,8 @@ true
 ```
 
 ### Read variable-length data
-For data with variable length byte sequence encodings, it may not be possible to choose the correct array index using [`decode`](@ref).
-Consider a sequence of UTF8-encoded `Char`. The first one is encoded at index 1, but since a `Char` may be encoded in between 1 to 4 bytes in the UTF8 encoding, the second `Char` chould start at any index between 2 and 5.
+When encoded values vary in size, you may not know which index to pass to [`decode`](@ref) to get the next value.
+Consider a sequence of UTF-8 encoded `Char`s. The first one starts at index 1, but since an encoded `Char` takes up between 1 and 4 bytes in UTF-8, the second `Char` could start at any index from 2 to 5.
 
 To solve this, use [`decode_next`](@ref), which returns `(value, next_index)`, where `next_index` is the index immediately after the end of the encoded value:
 
@@ -74,24 +74,24 @@ b, j = decode_next(bytes, i, Char, UTF8())
 ('a', 2, 'ø', 4)
 ```
 
-### Read variable-length data with a priori known size
-Consider a hypothetical encoding of integers into ASCII decimal, e.g. `123` becomes the bytes of the string "123".
-The encoded value "123" could be read as:
+### Read variable-length data of a known size
+Consider a hypothetical encoding of integers into ASCII decimal, e.g. `123` is encoded as the bytes of the string `"123"`.
+The bytes `"123"` could be read as:
 1. The single integer `123`
 2. The two integers `12` and `3`
 3. The two integers `1` and `23`
 4. The three integers `1`, `2` and `3`
 
-Disambiguating these requires knowing the size of each value beforehand.
-The functions [`decode_exact`](@ref) and [`load_exact`](@ref) can be used to load from exactly `n` bytes of a byte array or I/O respectively.
+Disambiguating these requires knowing the size of each encoded value beforehand.
+The functions [`decode_exact`](@ref) and [`load_exact`](@ref) read a value which must take up an exact number of bytes: `decode_exact` uses all bytes from the given index to the end of the array, and `load_exact` uses the next `n` bytes of the I/O.
 
-Below, I read the UTF8 character `"é"` as two malformed UTF8 characters of 1 byte each:
+Below, I read the two bytes of the UTF-8 encoded `'é'` as two malformed `Char`s of 1 byte each:
 
 ```jldoctest
 using Inscription
 using BufferIO: CursorReader
 
-io = CursorReader("é") # 0xc3 0xa9, in UTF8
+io = CursorReader("é") # 0xc3 0xa9 in UTF-8
 a = load_exact(io, 1, Char, UTF8())
 b = load_exact(io, 1, Char, UTF8())
 
@@ -106,12 +106,12 @@ b = load_exact(io, 1, Char, UTF8())
 When reading or writing whole arrays of values, it may be much faster to process them in bulk.
 
 ### Process whole arrays or throw
-The following functions throw `EncodeError` or `DecodeError` if they are encountered. The functions below expect to process the entirety of one of their input arrays - e.g. `decode_all!` expects to fill an array of `T`s. If there is not enough data, the functions below will throw.
+The following functions always process one of their arrays in its entirety - e.g. `decode_all!` fills its whole destination array. If they can't, because there is not enough data or because a value is invalid, they throw a `DecodeError` or `EncodeError`. The exception is when the destination of `encode_all!` is too short: like [`encode!`](@ref), it then throws a `LightBoundsError`.
 
 * [`decode_all!`](@ref): Decode elements from a byte array into an array of eltype `T`, until the destination is filled.
-* [`encode_all!`](@ref): Encode elements from an array of eltype `T` into a byte array, until the source has been fully encoded.
-* [`load_all!`](@ref): Load elements into an array of eltype `T` from an `AbstractBufReader` until the array is full.
-* [`store_all`](@ref): Write every element from an array of eltype `T` into an `AbstractBufWriter`.
+* [`encode_all!`](@ref): Encode elements from an array of eltype `T` into a byte array, until the source is exhausted.
+* [`load_all!`](@ref): Load elements into an array of eltype `T` from an `AbstractBufReader`, until the array is full.
+* [`store_all`](@ref): Store every element from an array of eltype `T` into an `AbstractBufWriter`.
 
 Below, an array is round-tripped through a byte array, and through BufferIO:
 
@@ -140,20 +140,20 @@ loaded == values
 true
 ```
 
-### Process whole arrays, returning exceptions if encountered
-Just like the scalar functions have `try_*` variants which returns errors as values instead of throwing them, bulk operations has `*_prefix` functions.
-These are not called `try_*`, because a bulk operation may process elements successfully before encountering an error. Hence, even on error, these functions may read/writen some elements.
+### Process whole arrays, returning errors
+Just like the scalar functions have `try_*` variants, which return errors as values instead of throwing them, the bulk operations have `*_prefix` variants.
+These are not called `try_*`, because a bulk operation may process some elements successfully before encountering an error. Hence, even on error, these functions may have read or written some elements.
 
-The error is returned as [`BulkFailure`](@ref) - a type which stores the number of successfully read/written elements, as well as the exception encountered.
-Like the `try_*` functions, underlying I/O errors are not caught, so these functions may still throw.
+The error is returned as [`BulkFailure`](@ref) - a type which stores the number of elements and bytes successfully read or written, as well as the error encountered.
+Like for the `try_*` functions, underlying I/O errors are not caught, so these functions may still throw.
 
-* [`decode_prefix!`](@ref): Read from a byte array into an array of eltype `T` 
-* [`encode_prefix!`](@ref): Write from an array of eltype `T` into a byte array
-* [`load_prefix!`](@ref): Load elements from `AbstractBufReader` into an array of eltype `T`.
-* [`store_prefix`](@ref): Write elements from an array of eltype `T` into an `AbstractBufWriter`.
+* [`decode_prefix!`](@ref): Decode elements from a byte array into an array of eltype `T`.
+* [`encode_prefix!`](@ref): Encode elements from an array of eltype `T` into a byte array.
+* [`load_prefix!`](@ref): Load elements from an `AbstractBufReader` into an array of eltype `T`.
+* [`store_prefix`](@ref): Store elements from an array of eltype `T` into an `AbstractBufWriter`.
 
 Below, [`decode_prefix!`](@ref) decodes `Bool`s until it meets the byte `0x07`, which is not a valid encoded `Bool`.
-The elements before the invalid one are still decoded into the destination:
+The elements before the invalid one are still written to the destination:
 
 ```jldoctest
 using Inscription
@@ -178,8 +178,8 @@ DecodeError: Invalid data: the bytes are not a valid encoded value of the reques
 ```
 
 ### Process in chunks
-When reading or writing from `AbstractBufReader` or `AbstractBufWriter`, it is usually more efficient to read in chunks sized to the I/O's buffer size.
-The functions [`load_chunk!`](@ref) and [`store_chunk`](@ref) reads or writes an implementation-defined chunk, though never zero. Like the `*_prefix` function, they return [`BulkFailure`](@ref) if a `DecodeError` or `EncodeError` is encountered.
+When reading from an `AbstractBufReader` or writing to an `AbstractBufWriter`, it is usually more efficient to process chunks that match the I/O's buffer size.
+The functions [`load_chunk!`](@ref) and [`store_chunk`](@ref) read or write an implementation-defined number of elements. On success, this is at least one, unless the array passed is empty. Like the `*_prefix` functions, they return [`BulkFailure`](@ref) if a `DecodeError` or `EncodeError` is encountered.
 
 Below, [`load_chunk!`](@ref) is used to load an unknown number of values until the reader reaches EOF.
 Each chunk is loaded into a reusable buffer and then copied out:

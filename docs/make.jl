@@ -20,9 +20,7 @@ makedocs(;
     pages = [
         "Inscription" => "index.md",
         "Reading and writing values" => "usage.md",
-        "Choosing a codec" => "custom.md",
-        "Codec examples" => "examples.md",
-        "Working directly with buffers" => "performance.md",
+        "Implementing a codec" => "custom.md",
         "Reference" => "reference.md",
     ],
     authors = "Jakob Nybo Andersen",

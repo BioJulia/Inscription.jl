@@ -3,45 +3,45 @@ A **codec** specifies how to read or write one type with one [`Encoding`](@ref).
 For example, the same `UInt32` can be encoded as little-endian bytes
 or as decimal ASCII text.
 
-The examples below will begin with a comprehensive manual implementation of a codec, with all optional methods defined.
-However, most codecs do not need all optional methods. In fact, most codecs can be implemented semi-automatically via *codec schemes*.
-This page will show increasingly simple codec implementations.
+The examples below begin with a comprehensive manual implementation of a codec, including most of the optional methods.
+However, most codecs do not need the optional methods. In fact, most codecs can be implemented semi-automatically via *codec schemes*.
+The codec implementations on this page therefore get simpler and simpler.
 
 ## Make a custom `Encoding`
 Currently, Inscription exports the following encodings:
-* `LittleEndian`: Write the in-memory representation of a type without padding in little-endian byte order
-* `BigEndian`: Same as above, but in big-endian byte order 
-* `UTF8`: Representing the UTF8 encoding. Currently, only has a codec for `Char`.
+* [`LittleEndian`](@ref): The in-memory representation of a value, without padding, in little-endian byte order.
+* [`BigEndian`](@ref): Same as above, but in big-endian byte order.
+* [`UTF8`](@ref): The UTF-8 encoding of text, e.g. of `Char`.
 
-Making a new encoding is as simple as making a new zero-sized type subtyping `Encoding`:
+Making a new encoding is as simple as defining a new zero-sized subtype of `Encoding`:
 
 ```julia
 struct MyEncoding <: Encoding end
 ```
 
 ## Manual implementation
-To manually implement a new codec, implement the following methods for your `Encoding` / type pair.
-See the docstrings of each function for details
+To manually implement a new codec, implement the following methods for your pair of type and `Encoding`.
+See the docstring of each function for details.
 
 | Method | Needed when |
 |:-------|:------------|
-| [`Inscription.codec_max_encoded_size`](@ref) | Always | 
+| [`Inscription.codec_max_encoded_size`](@ref) | Always |
 | [`Inscription.codec_try_decode`](@ref) | For reading |
 | [`Inscription.codec_try_encode!`](@ref) | For writing |
 | [`Inscription.codec_max_output_size`](@ref) | Optional |
 | [`Inscription.codec_decode_invalid_type`](@ref) | Optional when reading |
 | [`Inscription.codec_encode_invalid_type`](@ref) | Optional when writing |
 
-### Example: Full manual implementation
-This example codec reads and writes integers as ASCII decimal strings.
-That is, it produces the same byte sequence as `string(x)`.
+### [Example: Full manual implementation](@id decimal-example)
+This example codec reads and writes unsigned integers as ASCII decimal strings.
+That is, the encoded value of `x` is the same bytes as those of `string(x)`.
 
-This codec implements everything except `codec_encode_invalid_type`.
+The codec implements every method in the table above except `codec_encode_invalid_type`, since encoding an unsigned integer can't fail.
 
-Manual codecs read from `DecodeInput` and write to `EncodeInput`. For more details of their semantics, read the docstrings of [`codec_try_decode`](@ref) and [`codec_try_encode`](@ref).
+Manual codecs read from a [`DecodeInput`](@ref Inscription.DecodeInput) and write to an [`EncodeOutput`](@ref Inscription.EncodeOutput). For more details on their semantics, read the docstrings of [`Inscription.codec_try_decode`](@ref) and [`Inscription.codec_try_encode!`](@ref).
 
 ```jldoctest
-using Inscription: Inscription, Encoding, DecodeError, load, store, try_load, @?
+using Inscription: Inscription, Encoding, load, store, try_load, @?
 using BufferIO: CursorReader, VecWriter
 using Base.Checked: add_with_overflow, mul_with_overflow
 
@@ -55,7 +55,7 @@ Inscription.codec_decode_invalid_type(::Type{<:Unsigned}, ::ASCIIDecimal) = Pars
 
 # When decoding, a number may have any number of decimal digits
 function Inscription.codec_max_encoded_size(::Type{<:Unsigned}, ::ASCIIDecimal)
-  Inscription.Unbounded()
+    Inscription.Unbounded()
 end
 
 function Inscription.codec_max_output_size(
@@ -81,9 +81,9 @@ function Inscription.codec_try_decode(
         byte = @? Inscription.peek_byte(input, n_bytes_read + 1)
         # Stop at the end of the input, or the first byte that isn't a digit
         (byte !== nothing && in(byte, 0x30:0x39)) || break
-        (value, of1) = mul_with_overflow(value, UInt8(10))
-        (value, of2) = add_with_overflow(value, (byte - 0x30))
-        (of1 | of2) && return return Inscription.Invalid(overflow)
+        (value, of1) = mul_with_overflow(value, T(10))
+        (value, of2) = add_with_overflow(value, T(byte - 0x30))
+        (of1 | of2) && return Inscription.Invalid(overflow)
         n_bytes_read += 1
     end
     iszero(n_bytes_read) && return Inscription.Invalid(nodigits)
@@ -103,80 +103,113 @@ function Inscription.codec_try_encode!(
     end
     return nd
 end
+
+writer = VecWriter()
+store(writer, UInt16(1234), ASCIIDecimal())
+reader = CursorReader("0042 ")
+err = try_load(CursorReader("256"), UInt8, ASCIIDecimal())
+(String(writer.vec), load(reader, UInt16, ASCIIDecimal()), err.payload)
+
+# output
+
+("1234", 0x002a, overflow)
 ```
 
 ### Example: Minimal manual implementation
-In this example, I will invent the `PaddedHex` encoding, which writes unsigned integers in lowercase hexadecimal padded to their bitwidth. E.g.:
-* `0x1234` is serialized as `"1234"`
-* `0x0000007a` is serialized as `"0000007a"`
+In this example, I will invent the `PaddedHex` encoding, which writes unsigned integers in lowercase hexadecimal, zero-padded to their full bit width. E.g.:
+* `0x1234` is encoded as `"1234"`
+* `0x0000007a` is encoded as `"0000007a"`
 
-This differs from the more complex encoding above in the following respects:
-* It only supports encoding, not decoding
-* The encoding is fixed length
+This differs from the more complex codec above in the following respects:
+* It only supports encoding, not decoding.
+* All encoded values of a given type have the same size.
 
 ```jldoctest
-using Inscription: DecodeInput, require_bytes, Invalid
+using Inscription
+using Inscription: EncodeOutput, reserve_bytes
 
 struct PaddedHex <: Encoding end
 
-Inscription.codec_max_encoded_size(::Type{T}, ::PaddedHex) where {T <: Unsigned} = 2 * sizeof(T)
+# The size must be returned as a `Val`
+function Inscription.codec_max_encoded_size(::Type{T}, ::PaddedHex) where {T <: Unsigned}
+    Val{2 * sizeof(T)}()
+end
 
 function Inscription.codec_try_encode!(
         output::EncodeOutput,
-        x::Type{T},
-        ::PaddedHex  
-) where {T <: Unsigned}
+        x::T,
+        ::PaddedHex
+    ) where {T <: Unsigned}
     nb = 2 * sizeof(T)
-    shift = 8 * nb - 4
-    bytes = @? require_bytes(input, nb)
-    for i in 0:nb-1
+    shift = 4 * nb - 4
+    bytes = @? reserve_bytes(output, nb)
+    for i in 1:nb
         u = ((x >> shift) % UInt8) & 0xf
-        b = u > 0x9 ? (u + 0x61 - 0x0a) : u + 0x30
-        @inbounds bytes[i + 1] = b
+        b = u > 0x9 ? (u - 0x0a + 0x61) : (u + 0x30)
+        @inbounds bytes[i] = b
         shift -= 4
     end
-    nb
+    return nb
 end
+
+bytes = zeros(UInt8, 8)
+encode!(bytes, 0x0000007a, PaddedHex())
+String(bytes)
+
+# output
+
+"0000007a"
 ```
 
-## CodecSchemes
-Some codecs may be implemented more easily via opting into a *codec scheme*, which defines how a codec can be semi-automatically implemented.
+## Codec schemes
+Some codecs may be implemented more easily by opting into a *codec scheme*, which defines how a codec can be semi-automatically implemented.
 
-To opt into a codec scheme, define `Inscription.codec_scheme(::Type{T}, ::Encoding)`.
-This defaults to `Inscription.Manual()`, which means the codec requires a manual implementation of the methods in the examples above.
+To opt into a codec scheme, add a method to [`Inscription.codec_scheme`](@ref) for your pair of type and `Encoding`.
+It defaults to `Inscription.Manual()`, which means the codec requires a manual implementation of the methods in the examples above.
 
 ### CodecScheme: `Proxy`
-The Proxy codec scheme allows a type to be encoded and decoded via another pair of type and encoding, which already has a codec.
-This is most easily demonstrated via example.
+The [`Proxy`](@ref Inscription.Proxy) codec scheme allows a type to be encoded and decoded via an existing codec.
 
-The encoding and decoding can be fallible, and carry a payload of a type defined by `codec_encode_invalid_type` or `codec_encode_invalid_type`. Here, I don't care about the error payload, so the `Invalid` has the default payload of `nothing`.
+The conversions to and from the proxy type may fail, in which case they return an `Invalid`, whose payload type is given by `codec_encode_invalid_type` or `codec_decode_invalid_type`, respectively. In the example below, neither conversion can fail.
+
+This is most easily demonstrated by example:
 
 ```jldoctest
-using Inscription: Inscription, Invalid
+using Inscription
+using Inscription: Proxy
 
 struct Person
     height_cm::UInt16
     age::UInt8
 end
 
-# Define the Proxy codec sceme
-# Endianness is a const for Union{LittleEndian, BigEndian}
+# Define the Proxy codec scheme
+# `Endianness` is an alias for Union{LittleEndian, BigEndian}
 # The proxy is given the encoding to use for the tuple, here the same as for `Person`
 function Inscription.codec_scheme(::Type{Person}, enc::Endianness)
     Proxy{Tuple{UInt16, UInt8}}(enc)
 end
 
 # Build an instance of the proxy type from a value of the given type.
-# The proxy type is then encoded
+# The proxy is then encoded.
 function Inscription.try_to_proxy(x::Person, ::Endianness)
-    (x.start, x.stop)
+    (x.height_cm, x.age)
 end
 
-# Similarly, when decoding, the proxy type is decoded, and then Person constructed
-# from the decoded tuple
+# Similarly, when decoding, the proxy is decoded, and then a `Person` is constructed
+# from the decoded tuple.
 function Inscription.try_from_proxy(::Type{Person}, x::Tuple{UInt16, UInt8}, ::Endianness)
     Person(x...)
 end
+
+bytes = zeros(UInt8, 3)
+encode!(bytes, Person(180, 35), LittleEndian())
+person = decode(bytes, Person, LittleEndian())
+(bytes, person.height_cm, person.age)
+
+# output
+
+(UInt8[0xb4, 0x00, 0x23], 0x00b4, 0x23)
 ```
 
 The proxy may use a different encoding than the type itself. This is useful for custom encodings, whose codecs can then reuse the existing ones.
@@ -205,26 +238,24 @@ encode!(bytes, 0x01020304, MyFormat())
 Note that values with a `Proxy` are converted one by one, so arrays of them are not read or written with a single `memcpy`, even when the proxy type is a bits type.
 
 ### CodecScheme: `ValidatedBits`
-If the encoded value is identical to the in-memory representation of a type, its codec may use a default implementation which uses pointer stores and loads, and `reinterpret`. This default implementation can e.g. encode with `memcpy`.
+If the encoded values of a type are identical to its in-memory representation, up to byte order, its codec may use a default implementation based on pointer loads and stores, and `reinterpret`. When the encoding matches the platform's byte order, this implementation can e.g. encode whole arrays with `memcpy`.
 
-Because `ValidatedBits` represents a direct mapping from memory to encoding, this codec scheme is only valid for the encodings `LittleEndian` or `BigEndian`.
+Such a type can opt into the codec scheme [`ValidatedBits`](@ref). Because `ValidatedBits` signifies a direct mapping between memory and encoded values, it can only be used with the encodings `LittleEndian` and `BigEndian`.
+Furthermore, the type must fulfill all the criteria below:
 
-Such a type can opt into the codec scheme `ValidatedBits` - however, this trait is only valid for certain types which fullfill all the below criteria:
+* It must be a bits type, i.e. `isbitstype(T)` is `true`.
+* It must not have size zero, because its encoded values would then be empty, which Inscription does not support.
+* It must not have padding on any platform. This is stricter than having no padding on the *current* platform. It can be checked with [`Inscription.is_padding_free`](@ref) - see its docstring for the precise semantics.
+* If it is a struct, all its fields must be `ValidatedBits` or `RawBits` (see below for `RawBits`).
 
-* The type is a bitstype
-* It does not have size zero, because that would imply a length zero encoded value, which Inscription does not support.
-* The type must not have padding on any platform. This check is more conservative than whether Julia's *current implementation* contains padding. This can be checked with [`Inscription.is_padding_free`](@ref) - see its docstring for the precise semantics.
-* If it is a struct, all its fields must be `ValidatedBits` or `RawBits` (see below for `RawBits`)
-
-To implement `ValidatedBits`, implement only `validate_bits` and optionally `codec_decode_invalid_type`:
+Besides opting into the codec scheme, you only need to implement [`Inscription.validate_bits`](@ref), and optionally `codec_decode_invalid_type`. Both are only used when decoding:
 
 ```jldoctest
 using Inscription
-
-using Inscription: Inscription, Invalid, ValidatedBits
+using Inscription: Invalid
 
 struct NonEmptyInterval{T <: Integer}
-    # Invariant: Start <= stop
+    # Invariant: start <= stop
     start::T
     stop::T
 end
@@ -232,41 +263,58 @@ end
 Inscription.codec_scheme(::Type{<:NonEmptyInterval}, ::Endianness) = ValidatedBits()
 
 function Inscription.validate_bits(
-      ::Type{T},
-      bytes::NTuple{N, UInt8}
-  ) where {I <: Integer, T <: NonEmptyInterval{T}, N}
-    (start, stop) = reinterpret(NTuple{2, I}, bytes)
+        ::Type{NonEmptyInterval{T}},
+        bytes::NTuple{N, UInt8}
+    ) where {T <: Integer, N}
+    # The bytes are in native byte order
+    (start, stop) = reinterpret(NTuple{2, T}, bytes)
     start > stop ? Invalid() : nothing
 end
+
+valid = decode([0x01, 0x05], NonEmptyInterval{UInt8}, LittleEndian())
+err = try_decode([0x05, 0x01], NonEmptyInterval{UInt8}, LittleEndian())
+(valid.start, valid.stop, err)
+
+# output
+
+(0x01, 0x05, DecodeError(Inscription.DecodeErrorKinds.InvalidData))
 ```
 
 ### CodecScheme: `RawBits`
-The simplest coding scheme is `RawBits`: A direct mapping between encoded value and in-memory representation. It has all the same requirements as `ValidatedBits`, but further requires:
-* All bitpatterns are valid instances of the type.
-* If the type is a struct, all its fields are `RawType`
+The simplest codec scheme is [`RawBits`](@ref): a direct mapping between encoded values and the in-memory representation, with no validation. It has the same requirements as `ValidatedBits`, and additionally requires that:
+* All bit patterns are valid instances of the type.
+* If the type is a struct, all its fields are `RawBits`.
 
-Opting into `RawBits` means the bytes may be reinterpreted directly to and from your type and encoding and decoding can be done with `memcpy`.
+Opting into `RawBits` means that bytes may be reinterpreted directly to and from your type, bypassing its constructors. When the encoding matches the platform's byte order, both encoding and decoding can be done with `memcpy`.
 
-To implement `RawBits`, users need nothing more than to opt into the trait
+To implement `RawBits`, you only need to opt into the codec scheme:
 
 ```jldoctest
-using Inscription: Inscription, RawBits
+using Inscription
 
 struct GridCoordinate
-    x::Int
-    y::Int
+    x::Int32
+    y::Int32
 end
 
-Inscription.codec_scheme(::Type{<:NonEmptyInterval}, ::Endianness) = RawBits()
+Inscription.codec_scheme(::Type{GridCoordinate}, ::Endianness) = RawBits()
+
+bytes = zeros(UInt8, 8)
+encode!(bytes, GridCoordinate(1, -1), BigEndian())
+decode(bytes, GridCoordinate, BigEndian())
+
+# output
+
+GridCoordinate(1, -1)
 ```
 
 ## More information
-### `Invalid` encoding / decoding
+### Reporting why encoding or decoding failed
 
 Return `Inscription.Invalid()` for a generic encoding or decoding failure.
 To provide a reason, declare its type with [`Inscription.codec_decode_invalid_type`](@ref) or
 [`Inscription.codec_encode_invalid_type`](@ref) and return `Invalid(reason)`.
-The caller gets the reason in `err.payload`. See the [decimal example](@ref decimal-example).
+The caller gets the reason in `err.payload`. See also the [decimal example](@ref decimal-example).
 
 ## Which codec scheme should I choose?
 
