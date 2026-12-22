@@ -71,6 +71,11 @@ end
         loader = @eval io -> try_load(io, $T, $e)
         encoder = @eval (m, x) -> try_encode!(m, x, $e)
         storer = @eval (io, x) -> try_store(io, x, $e)
+        # The sizes are constants, so the fast paths are chosen when compiling
+        for f in (max_encoded_size, max_output_size)
+            size = @eval () -> Val($f($T, $e))
+            @test only(Base.return_types(size)) === typeof(size())
+        end
         @test only(Base.return_types(decoder, (ImmutableMemoryView{UInt8},))) == Union{T, DecodeError{P}}
         @test only(Base.return_types(loader, (reader,))) == Union{T, DecodeError{P}}
         @test only(Base.return_types(encoder, (MutableMemoryView{UInt8}, T))) == Union{Int, EncodeError{Q}}

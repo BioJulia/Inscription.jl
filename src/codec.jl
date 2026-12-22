@@ -38,15 +38,15 @@ tuples sum their elements' bounds. Do not add methods to this function.
     return codec_size(codec_max_output_size, T, enc)
 end
 
+# Dispatches on the scheme, see `decode_invalid_type_of`
 @inline function codec_size(f::F, ::Type{T}, enc::Encoding) where {F, T}
-    scheme = codec_kind(T, enc)
-    return if scheme isa BitsScheme
-        bits_encoded_size(T)
-    elseif scheme isa Proxy
-        codec_size(f, proxy_type(scheme), scheme.enc)
-    else
-        val_size(f, f(T, enc), T, enc)
-    end
+    return codec_size_of(f, codec_kind(T, enc), T, enc)
+end
+
+@inline codec_size_of(f, ::BitsScheme, ::Type{T}, ::Encoding) where {T} = bits_encoded_size(T)
+@inline codec_size_of(f, ::Manual, ::Type{T}, enc::Encoding) where {T} = val_size(f, f(T, enc), T, enc)
+@inline function codec_size_of(f::F, scheme::Proxy{P}, ::Type, ::Encoding) where {F, P}
+    return codec_size_of(f, codec_kind(P, scheme.enc), P, scheme.enc)
 end
 
 @inline function holds_output(len::Int, ::Type{T}, enc::Encoding) where {T}
