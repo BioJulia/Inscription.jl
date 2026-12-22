@@ -305,7 +305,7 @@ end
 
 @testset "README example" begin
     readme = read(joinpath(pkgdir(Inscription), "README.md"), String)
-    code = match(r"```julia\n(.*?)```"s, readme)
+    code = match(r"```julia\r?\n(.*?)```"s, readme)
     @test code !== nothing
     module_ = Module()
     include_string(module_, code[1], "README.md")
