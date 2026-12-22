@@ -1,0 +1,27 @@
+%% Generate types.svg from this file with mermaid-cli, from this directory:
+%%   npx -p @mermaid-js/mermaid-cli mmdc -i types.mermaid -o types.svg -b white -c cfg.json
+%% where cfg.json contains:
+%%   {"htmlLabels":false,"flowchart":{"htmlLabels":false,"wrappingWidth":300},"fontFamily":"sans-serif",
+%%    "themeVariables":{"fontFamily":"sans-serif"},"themeCSS":".edgeLabel rect{opacity:1;fill:#e6e6e6;}"}
+%% htmlLabels=false makes plain SVG text labels, which render inside an <img> tag.
+%% To use a system Chromium instead of letting Puppeteer download one, add `-p pptr.json`,
+%% where pptr.json contains: {"executablePath":"/usr/bin/chromium","args":["--no-sandbox"]}
+
+flowchart TD
+    A["Encoding is LittleEndian or BigEndian,<br/>and matches the in-memory bytes<br/>up to byte order?"]
+    B["Non zero-sized isbits type<br/>without padding on any platform?"]
+    C["Every bit pattern valid, and<br/>if struct: all fields RawBits?"]
+    D["If struct: all fields<br/>RawBits or ValidatedBits?"]
+    E["Can be encoded via another type<br/>or encoding that has a codec?"]
+    A -->|Yes| B
+    B -->|Yes| C
+    C -->|Yes| R[RawBits]
+    C -->|No| D
+    D -->|Yes| V[ValidatedBits]
+    A -->|No| E
+    B -->|No| E
+    D -->|No| E
+    E -->|Yes| P[Proxy]
+    E -->|No| M[Manual]
+    classDef scheme fill:#dcebfa,stroke:#28253D
+    class R,V,P,M scheme
