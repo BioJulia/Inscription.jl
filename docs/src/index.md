@@ -3,11 +3,11 @@
 Inscription.jl provides fast, zero-allocation abstractions for reading and writing values to byte arrays (via [MemoryViews.jl](https://github.com/BioJulia/MemoryViews.jl)) or to I/O (via [BufferIO.jl](https://github.com/BioJulia/BufferIO.jl)).
 
 It can be considered a more powerful version of Base's `read(::IO, T)`, `write(::IO, ::T)`, or a safer `unsafe_load`/`unsafe_store!`.
-Alternatively, it can be viewed as an extension that allows writing arbitrary values of any type into the buffers provided by BufferIO.jl.
+Alternatively, it can be viewed as an extension to BufferIO.jl that allows reading or writing values of any type.
 
 You might want to use this package if you find yourself:
 * Using `unsafe_load`, `unsafe_store!` a lot,
-* Care about how much `write(::IO, ::Float32)` allocates or the speed of `print(::IO, ::Int32)` is,
+* Care about how many bytes `write(::IO, ::Float32)` allocates or how many nanoseconds `print(::IO, ::Int32)` take,
 * Find yourself writing non-`UInt8` data into `Vector{UInt8}`s for IO performance reasons.
 
 You probably don't need this package if:
@@ -45,6 +45,7 @@ true
 ```jldoctest
 using Inscription, BufferIO
 const LE = LittleEndian()
+x = UInt32(0x01020304)
 
 writer = VecWriter()
 store(writer, x, LE)
