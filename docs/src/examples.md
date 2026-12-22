@@ -88,8 +88,8 @@ struct Padded
     # N.B: 7 bytes of padding
 end
 
-function Inscription.codec_scheme(::Type{Padded}, ::Inscription.Endianness)
-    Inscription.Proxy{Tuple{UInt64, UInt8}}()
+function Inscription.codec_scheme(::Type{Padded}, enc::Inscription.Endianness)
+    Inscription.Proxy{Tuple{UInt64, UInt8}}(enc)
 end
 
 Inscription.try_to_proxy(x::Padded, ::Inscription.Endianness) = (x.a, x.b)

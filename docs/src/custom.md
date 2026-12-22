@@ -146,7 +146,7 @@ To opt into a codec scheme, define `Inscription.codec_scheme(::Type{T}, ::Encodi
 This defaults to `Inscription.Manual()`, which means the codec requires a manual implementation of the methods in the examples above.
 
 ### CodecScheme: `Proxy`
-The Proxy codec scheme allows one codec to be encoded/decoded via another codec.
+The Proxy codec scheme allows a type to be encoded and decoded via another pair of type and encoding, which already has a codec.
 This is most easily demonstrated via example.
 
 The encoding and decoding can be fallible, and carry a payload of a type defined by `codec_encode_invalid_type` or `codec_encode_invalid_type`. Here, I don't care about the error payload, so the `Invalid` has the default payload of `nothing`.
@@ -161,8 +161,9 @@ end
 
 # Define the Proxy codec sceme
 # Endianness is a const for Union{LittleEndian, BigEndian}
-function Inscription.codec_scheme(::Type{Person}, ::Endianness)
-    Proxy{Tuple{UInt16, UInt8}}()
+# The proxy is given the encoding to use for the tuple, here the same as for `Person`
+function Inscription.codec_scheme(::Type{Person}, enc::Endianness)
+    Proxy{Tuple{UInt16, UInt8}}(enc)
 end
 
 # Build an instance of the proxy type from a value of the given type.
@@ -177,6 +178,31 @@ function Inscription.try_from_proxy(::Type{Person}, x::Tuple{UInt16, UInt8}, ::E
     Person(x...)
 end
 ```
+
+The proxy may use a different encoding than the type itself. This is useful for custom encodings, whose codecs can then reuse the existing ones.
+If the encoding differs, the proxy type may even be the type itself. The conversions must still be defined:
+
+```jldoctest
+using Inscription
+using Inscription: Proxy
+
+# A format where integers are big-endian
+struct MyFormat <: Encoding end
+
+Inscription.codec_scheme(::Type{UInt32}, ::MyFormat) = Proxy{UInt32}(BigEndian())
+Inscription.try_to_proxy(x::UInt32, ::MyFormat) = x
+Inscription.try_from_proxy(::Type{UInt32}, x::UInt32, ::MyFormat) = x
+
+bytes = zeros(UInt8, 4)
+encode!(bytes, 0x01020304, MyFormat())
+(bytes, decode(bytes, UInt32, MyFormat()))
+
+# output
+
+(UInt8[0x01, 0x02, 0x03, 0x04], 0x01020304)
+```
+
+Note that values with a `Proxy` are converted one by one, so arrays of them are not read or written with a single `memcpy`, even when the proxy type is a bits type.
 
 ### CodecScheme: `ValidatedBits`
 If the encoded value is identical to the in-memory representation of a type, its codec may use a default implementation which uses pointer stores and loads, and `reinterpret`. This default implementation can e.g. encode with `memcpy`.

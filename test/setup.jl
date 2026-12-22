@@ -424,7 +424,7 @@ struct Span
     lo::UInt16
     hi::UInt16
 end
-Inscription.codec_scheme(::Type{Span}, ::Endianness) = Proxy{NTuple{2, UInt16}}()
+Inscription.codec_scheme(::Type{Span}, enc::Endianness) = Proxy{NTuple{2, UInt16}}(enc)
 Inscription.try_to_proxy(x::Span, ::Endianness) = (x.lo, x.hi)
 function Inscription.try_from_proxy(::Type{Span}, (lo, hi)::NTuple{2, UInt16}, ::Endianness)
     return lo ≤ hi ? Span(lo, hi) : Invalid()
@@ -434,35 +434,35 @@ struct Sparse
     a::UInt8
     b::UInt32
 end
-Inscription.codec_scheme(::Type{Sparse}, ::Endianness) = Proxy{Tuple{UInt8, UInt32}}()
+Inscription.codec_scheme(::Type{Sparse}, enc::Endianness) = Proxy{Tuple{UInt8, UInt32}}(enc)
 Inscription.try_to_proxy(x::Sparse, ::Endianness) = (x.a, x.b)
 Inscription.try_from_proxy(::Type{Sparse}, (a, b)::Tuple{UInt8, UInt32}, ::Endianness) = Sparse(a, b)
 # Encoded values of varying size, with an encoding other than the byte orders
 struct Glyph
     c::Char
 end
-Inscription.codec_scheme(::Type{Glyph}, ::UTF8) = Proxy{Char}()
+Inscription.codec_scheme(::Type{Glyph}, enc::UTF8) = Proxy{Char}(enc)
 Inscription.try_to_proxy(x::Glyph, ::UTF8) = x.c
 Inscription.try_from_proxy(::Type{Glyph}, c::Char, ::UTF8) = Glyph(c)
 # A proxy of a proxied type
 struct Nest
     s::Span
 end
-Inscription.codec_scheme(::Type{Nest}, ::Endianness) = Proxy{Span}()
+Inscription.codec_scheme(::Type{Nest}, enc::Endianness) = Proxy{Span}(enc)
 Inscription.try_to_proxy(x::Nest, ::Endianness) = x.s
 Inscription.try_from_proxy(::Type{Nest}, s::Span, ::Endianness) = Nest(s)
 # A proxy for every encoding, which works for the encodings that the proxy has a codec for
 struct Wrapped
     c::Char
 end
-Inscription.codec_scheme(::Type{Wrapped}, ::Encoding) = Proxy{Char}()
+Inscription.codec_scheme(::Type{Wrapped}, enc::Encoding) = Proxy{Char}(enc)
 Inscription.try_to_proxy(x::Wrapped, ::Encoding) = x.c
 Inscription.try_from_proxy(::Type{Wrapped}, c::Char, ::Encoding) = Wrapped(c)
 # Only values that fit in the proxy can be encoded
 struct Narrow
     x::Int
 end
-Inscription.codec_scheme(::Type{Narrow}, ::Endianness) = Proxy{UInt16}()
+Inscription.codec_scheme(::Type{Narrow}, enc::Endianness) = Proxy{UInt16}(enc)
 function Inscription.try_to_proxy(x::Narrow, ::Endianness)
     return 0 ≤ x.x ≤ typemax(UInt16) ? x.x % UInt16 : Invalid()
 end
@@ -471,31 +471,49 @@ Inscription.try_from_proxy(::Type{Narrow}, x::UInt16, ::Endianness) = Narrow(Int
 struct NestNarrow
     x::Narrow
 end
-Inscription.codec_scheme(::Type{NestNarrow}, ::Endianness) = Proxy{Narrow}()
+Inscription.codec_scheme(::Type{NestNarrow}, enc::Endianness) = Proxy{Narrow}(enc)
 Inscription.try_to_proxy(x::NestNarrow, ::Endianness) = x.x
 Inscription.try_from_proxy(::Type{NestNarrow}, x::Narrow, ::Endianness) = NestNarrow(x)
+
+# Proxies with another encoding than that of the type
+struct Rerouted <: Encoding end
+# The same type
+Inscription.codec_scheme(::Type{UInt32}, ::Rerouted) = Proxy{UInt32}(BigEndian())
+Inscription.try_to_proxy(x::UInt32, ::Rerouted) = x
+Inscription.try_from_proxy(::Type{UInt32}, x::UInt32, ::Rerouted) = x
+# A tuple, which only has codecs for the byte orders
+Inscription.codec_scheme(::Type{Sparse}, ::Rerouted) = Proxy{Tuple{UInt8, UInt32}}(LittleEndian())
+Inscription.try_to_proxy(x::Sparse, ::Rerouted) = (x.a, x.b)
+Inscription.try_from_proxy(::Type{Sparse}, (a, b)::Tuple{UInt8, UInt32}, ::Rerouted) = Sparse(a, b)
+# Encoded values of varying size, from a proxy that is itself proxied to another encoding
+Inscription.codec_scheme(::Type{Char}, ::Rerouted) = Proxy{Char}(UTF8())
+Inscription.try_to_proxy(x::Char, ::Rerouted) = x
+Inscription.try_from_proxy(::Type{Char}, x::Char, ::Rerouted) = x
+Inscription.codec_scheme(::Type{Glyph}, ::Endianness) = Proxy{Char}(Rerouted())
+Inscription.try_to_proxy(x::Glyph, ::Endianness) = x.c
+Inscription.try_from_proxy(::Type{Glyph}, c::Char, ::Endianness) = Glyph(c)
 
 # Proxies that can't be used
 # Return `nothing` instead of `Invalid()`
 struct NothingProxy
     x::UInt8
 end
-Inscription.codec_scheme(::Type{NothingProxy}, ::Endianness) = Proxy{UInt16}()
+Inscription.codec_scheme(::Type{NothingProxy}, enc::Endianness) = Proxy{UInt16}(enc)
 Inscription.try_to_proxy(::NothingProxy, ::Endianness) = nothing
 Inscription.try_from_proxy(::Type{NothingProxy}, ::UInt16, ::Endianness) = nothing
 struct AbstractProxied end
-Inscription.codec_scheme(::Type{AbstractProxied}, ::Endianness) = Proxy{Integer}()
+Inscription.codec_scheme(::Type{AbstractProxied}, enc::Endianness) = Proxy{Integer}(enc)
 struct SelfProxied
     x::UInt8
 end
-Inscription.codec_scheme(::Type{SelfProxied}, ::Endianness) = Proxy{SelfProxied}()
+Inscription.codec_scheme(::Type{SelfProxied}, enc::Endianness) = Proxy{SelfProxied}(enc)
 struct NotTypeProxied end
-Inscription.codec_scheme(::Type{NotTypeProxied}, ::Endianness) = Proxy{1}()
+Inscription.codec_scheme(::Type{NotTypeProxied}, enc::Endianness) = Proxy{1}(enc)
 # `try_to_proxy` returns a `UInt8`, not the proxy type
 struct WrongProxy
     x::UInt8
 end
-Inscription.codec_scheme(::Type{WrongProxy}, ::Endianness) = Proxy{UInt16}()
+Inscription.codec_scheme(::Type{WrongProxy}, enc::Endianness) = Proxy{UInt16}(enc)
 Inscription.try_to_proxy(x::WrongProxy, ::Endianness) = x.x
 Inscription.try_from_proxy(::Type{WrongProxy}, x::UInt16, ::Endianness) = WrongProxy(x % UInt8)
 # A field with a proxy is not encoded as its bits
@@ -657,7 +675,7 @@ const TAGGED_PAYLOADS = Union{Nothing, EvenBits, TaggedError}
 struct Bounded
     x::Odd16
 end
-Inscription.codec_scheme(::Type{Bounded}, ::Endianness) = Proxy{Odd16}()
+Inscription.codec_scheme(::Type{Bounded}, enc::Endianness) = Proxy{Odd16}(enc)
 Inscription.codec_decode_invalid_type(::Type{Bounded}, ::Endianness) = RangeError
 Inscription.codec_encode_invalid_type(::Type{Bounded}, ::Endianness) = RangeError
 in_bounds(x::Odd16) = reinterpret(UInt16, x) < 0x1000
@@ -667,6 +685,13 @@ end
 function Inscription.try_from_proxy(::Type{Bounded}, x::Odd16, ::Endianness)
     return in_bounds(x) ? Bounded(x) : Invalid(OutOfRange)
 end
+
+# The payloads of the proxy are those of its own encoding
+Inscription.codec_scheme(::Type{UInt8}, ::Rerouted) = Proxy{UInt8}(Digits())
+Inscription.codec_decode_invalid_type(::Type{UInt8}, ::Rerouted) = Union{}
+Inscription.codec_encode_invalid_type(::Type{UInt8}, ::Rerouted) = Union{}
+Inscription.try_to_proxy(x::UInt8, ::Rerouted) = x
+Inscription.try_from_proxy(::Type{UInt8}, x::UInt8, ::Rerouted) = x
 
 # Codecs that break the contract of payloads, by returning payloads of types not declared
 struct Undeclared <: Encoding end
@@ -756,6 +781,12 @@ const CODEC_CASES = let
         (Tuple{Odd16, Bool, Level}, LittleEndian(), (Odd16(0x0003), false, low)),
         (Tuple{Bool, Odd16}, BigEndian(), (true, Odd16(0x0005))),
         (Bounded, LittleEndian(), Bounded(Odd16(0x0011))),
+        # Proxies with another encoding
+        (UInt32, Rerouted(), 0x01020304),
+        (Sparse, Rerouted(), Sparse(0x01, 0x02030405)),
+        (Char, Rerouted(), '€'),
+        (Glyph, LittleEndian(), Glyph('€')),
+        (UInt8, Rerouted(), 0x2a),
     ]
     HAS_NARROW && push!(cases, (U29, LittleEndian(), U29(0x01234567)))
     cases

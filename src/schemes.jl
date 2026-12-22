@@ -71,14 +71,16 @@ codec_decode_invalid_type(::Type{T}, ::Endianness) = ...
 * If it's a struct, all fields must only be recursively `RawBits` OR `ValidatedBits`.
 
 ## `Proxy{P}`
-This codec scheme means `T` can be encoded/decoded via an instance of `P`.
+This codec scheme means `T` can be encoded/decoded via an instance of `P`, using an
+encoding which may differ from the encoding of `T`.
 For example, a type
 `struct Foo; x::UInt32; y::UInt8; end` may be decoded via a `Tuple{UInt32, UInt8}`.
 
 To implement `Proxy{P}`, type `T` for encoding `E` needs to implement:
 
 ```julia
-codec_scheme(::Type{T}, ::E) = Proxy{P}()
+# Encode `P` with the same encoding as `T`. Any other encoding may be given instead.
+codec_scheme(::Type{T}, enc::E) = Proxy{P}(enc)
 
 # Only needed for encoding
 try_to_proxy(::T, ::E)::Union{P, Invalid} = ...
@@ -92,7 +94,8 @@ codec_decode_invalid_type(::Type{T}, ::E) = ...
 ```
 
 Any type can be `Proxy`, but it only makes sense to implement if `T` can be
-easily created from / used to create a `P`, which already has a codec for `E`.
+easily created from / used to create a `P`, which already has a codec for the encoding
+given to `Proxy{P}`.
 
 ## `Manual`
 The fallback codec.
@@ -151,14 +154,36 @@ See [`CodecScheme`](@ref), [`Encoding`](@ref).
 struct ValidatedBits <: CodecScheme end
 
 """
-    Proxy{P}() <: CodecScheme
+    Proxy{P}(enc::Encoding) <: CodecScheme
 
 [`CodecScheme`](@ref) of a type `T` that is encoded exactly as a value of the concrete type
-`P` is, with the same encoding.
+`P` is with the encoding `enc`.
+
+To use the same encoding for `P` as for `T`, pass on the encoding given to
+[`codec_scheme`](@ref):
+```julia
+Inscription.codec_scheme(::Type{MyType}, enc::Endianness) = Inscription.Proxy{UInt32}(enc)
+```
+
+`enc` may also be another encoding. Then `P` may be `T` itself, e.g. to define how
+`UInt32` is encoded in a custom encoding `MyFormat`:
+```julia
+Inscription.codec_scheme(::Type{UInt32}, ::MyFormat) = Inscription.Proxy{UInt32}(LittleEndian())
+Inscription.try_to_proxy(x::UInt32, ::MyFormat) = x
+Inscription.try_from_proxy(::Type{UInt32}, x::UInt32, ::MyFormat) = x
+```
+
+Values with a `Proxy` are converted one by one. So, bulk operations on them do not use the
+single copy that arrays of [`RawBits`](@ref) and [`ValidatedBits`](@ref) types may use,
+even if `P` is such a type, or is `T` itself.
 
 See [`CodecScheme`](@ref), [`Encoding`](@ref).
 """
-struct Proxy{P} <: CodecScheme end
+struct Proxy{P, E <: Encoding} <: CodecScheme
+    enc::E
+
+    Proxy{P}(enc::E) where {P, E <: Encoding} = new{P, E}(enc)
+end
 
 """
     codec_scheme(::Type{T}, enc::Encoding)::CodecScheme
@@ -191,7 +216,8 @@ codec_scheme(::Type{<:Enum}, ::Endianness) = ValidatedBits()
 """
     try_to_proxy(x::T, ::E)::Union{P, Invalid} where {E <: Encoding}
 
-Try constructing a `P` from `x`, when `codec_scheme(T, ::E) == Proxy{P}()`.
+Try constructing a `P` from `x`, when `codec_scheme(T, ::E)` is a `Proxy{P}`.
+The encoding passed is that of `T`, not the one that `P` is encoded with.
 
 This method should be implemented only when the `CodecScheme` of `(T, E)` has been chosen as `Proxy{P}`,
 see [`CodecScheme`](@ref) for more details.
@@ -210,7 +236,8 @@ function try_to_proxy end
 """
     try_from_proxy(::Type{T}, p::P, enc::E)::Union{T, Invalid} where {E <: Encoding}
 
-Try constructing a `T` from `p::P`, when `codec_scheme(T, ::E) == Proxy{P}()`.
+Try constructing a `T` from `p::P`, when `codec_scheme(T, ::E)` is a `Proxy{P}`.
+The encoding passed is that of `T`, not the one that `P` is decoded with.
 
 This method should be implemented only when the `CodecScheme` of `(T, E)` has been chosen as `Proxy{P}`.
 
@@ -230,6 +257,15 @@ const BitsScheme = Union{RawBits, ValidatedBits}
 
 proxy_type(::Proxy{P}) where {P} = P
 
+# Whether the scheme is a proxy whose type and encoding have a `BitsScheme`, directly or
+# through more proxies. Then all encoded values have the same size. It's not enough that the
+# proxy type is a bits type: e.g. encoded `Char`s vary in size with `UTF8`.
+@inline proxies_bits_scheme(::CodecScheme) = false
+@inline function proxies_bits_scheme(scheme::Proxy{P}) where {P}
+    kind = codec_kind(P, scheme.enc)
+    return kind isa BitsScheme || proxies_bits_scheme(kind)
+end
+
 scheme_name(scheme::CodecScheme) = nameof(typeof(scheme))
 
 # The codec scheme of T with `enc`, after checking that it can be used. Throw an
@@ -240,7 +276,7 @@ scheme_name(scheme::CodecScheme) = nameof(typeof(scheme))
     message = if scheme isa BitsScheme
         enc isa Endianness ? bits_type_error(T, scheme, enc) : bits_encoding_error(T, scheme, enc)
     elseif scheme isa Proxy
-        proxy_error(T, scheme)
+        proxy_error(T, scheme, enc)
     else
         nothing
     end
@@ -258,11 +294,11 @@ function bits_encoding_error(::Type{T}, scheme::BitsScheme, enc::Encoding)::Tupl
     )
 end
 
-function proxy_error(::Type{T}, ::Proxy{P})::Union{Nothing, Tuple} where {T, P}
+function proxy_error(::Type{T}, scheme::Proxy{P}, enc::Encoding)::Union{Nothing, Tuple} where {T, P}
     if !(P isa Type && isconcretetype(P))
         return ("The proxy `", P, "` of `", T, "` is not a concrete type")
-    elseif P === T
-        return ("`", T, "` can't be its own proxy")
+    elseif P === T && scheme.enc === enc
+        return ("`", T, "` with `", enc, "` can't be its own proxy")
     end
     return nothing
 end
@@ -274,20 +310,20 @@ end
 # The payloads of both the proxy and the conversion are passed on, so the payload type of
 # T is the union of their types, see `decode_invalid_type`.
 @inline function proxy_try_decode(
-        input::DecodeInput, ::Type{T}, ::Proxy{P}, enc::Encoding
+        input::DecodeInput, ::Type{T}, scheme::Proxy{P}, enc::Encoding
     )::Union{Tuple{T, Int}, TooShort, Invalid} where {T, P}
-    (p, n, _) = @? widen_decode_invalid(decode_field(input, P, enc), codec_try_decode, T, enc)
+    (p, n, _) = @? widen_decode_invalid(decode_field(input, P, scheme.enc), codec_try_decode, T, enc)
     x = try_from_proxy(T, p, enc)::Union{T, Invalid}
     x isa Invalid && return as_decode_invalid(x, try_from_proxy, T, enc)
     return (x, n)
 end
 
 @inline function proxy_try_encode!(
-        output::EncodeOutput, x::T, ::Proxy{P}, enc::Encoding
+        output::EncodeOutput, x::T, scheme::Proxy{P}, enc::Encoding
     )::Union{Int, TooShort, Invalid} where {T, P}
     p = try_to_proxy(x, enc)::Union{P, Invalid}
     p isa Invalid && return as_encode_invalid(p, try_to_proxy, T, enc)
-    (n, _) = @? widen_encode_invalid(encode_field(output, p, enc), codec_try_encode!, T, enc)
+    (n, _) = @? widen_encode_invalid(encode_field(output, p, scheme.enc), codec_try_encode!, T, enc)
     return n
 end
 
@@ -360,7 +396,7 @@ Do not add methods to this function. It is derived from the codec scheme of `T`,
 * [`ValidatedBits`](@ref): the union of `codec_decode_invalid_type(T, enc)` and the
   `decode_invalid_type` of the types of its fields, if `T` is a struct.
 * [`Proxy{P}`](@ref Proxy): the union of `codec_decode_invalid_type(T, enc)` and
-  `decode_invalid_type(P, enc)`.
+  `decode_invalid_type(P, e)`, where `e` is the encoding of the proxy.
 * Tuples: the union of the `decode_invalid_type` of their element types.
 * [`Manual`](@ref): `codec_decode_invalid_type(T, enc)`.
 
@@ -380,7 +416,7 @@ Nothing
     elseif scheme isa ValidatedBits
         bits_decode_invalid_type(T, enc)
     elseif scheme isa Proxy
-        Union{codec_decode_invalid_type(T, enc)::Type, decode_invalid_type(proxy_type(scheme), enc)}
+        Union{codec_decode_invalid_type(T, enc)::Type, decode_invalid_type(proxy_type(scheme), scheme.enc)}
     else
         codec_decode_invalid_type(T, enc)::Type
     end
@@ -399,7 +435,7 @@ from the codec scheme of `T`, and from [`codec_encode_invalid_type`](@ref):
 * [`RawBits`](@ref) and [`ValidatedBits`](@ref): `Union{}`, since every value can be
   encoded.
 * [`Proxy{P}`](@ref Proxy): the union of `codec_encode_invalid_type(T, enc)` and
-  `encode_invalid_type(P, enc)`.
+  `encode_invalid_type(P, e)`, where `e` is the encoding of the proxy.
 * Tuples: the union of the `encode_invalid_type` of their element types.
 * [`Manual`](@ref): `codec_encode_invalid_type(T, enc)`.
 """
@@ -408,7 +444,7 @@ from the codec scheme of `T`, and from [`codec_encode_invalid_type`](@ref):
     return if scheme isa BitsScheme
         Union{}
     elseif scheme isa Proxy
-        Union{codec_encode_invalid_type(T, enc)::Type, encode_invalid_type(proxy_type(scheme), enc)}
+        Union{codec_encode_invalid_type(T, enc)::Type, encode_invalid_type(proxy_type(scheme), scheme.enc)}
     else
         codec_encode_invalid_type(T, enc)::Type
     end

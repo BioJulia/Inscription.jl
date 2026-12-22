@@ -7,7 +7,18 @@
         mem::MemoryView{UInt8}, i::Int, ::Type{T}, enc::Encoding
     )::Union{Tuple{T, Int}, DecodeError} where {T}
     kind = codec_kind(T, enc)
-    if !(kind isa BitsScheme)
+    if proxies_bits_scheme(kind)
+        # All encoded values have the same size, so too short input is an error, whatever its
+        # bytes are. Not running the codec on it lets loops over `mem` be vectorized.
+        n = max_encoded_size(T, enc)::Int
+        @boundscheck if !has_bytes(mem, i, n)
+            check_start_index(mem, i)
+            return decode_error(T, enc, i > length(mem) ? EndOfInput : Truncated)
+        end
+        result = decode_full(nonempty_suffix(ImmutableMemoryView(mem), i), T, enc)
+        result isa Invalid && return decode_error(T, enc, result)
+        return result
+    elseif !(kind isa BitsScheme)
         @boundscheck check_start_index(mem, i)
         imem = ImmutableMemoryView(mem)
         # The suffix is made after its length is checked, since it's cheaper to make when

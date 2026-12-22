@@ -63,6 +63,7 @@
         @test_throws LightBoundsError try_encode_inbounds!(backing[1:2], 4, 0xaabbccdd, BigEndian())
         @test decode_inbounds(short, 3, UInt16, BigEndian()) === 0x0506
         @test start_inbounds(short, UInt32, LittleEndian()) === 0x06050403
+        @test start_inbounds(short, UInt32, Rerouted()) === 0x03040506
         @test decode_next_inbounds(short, 2, UInt16, LittleEndian()) === (0x0504, 4)
         @test try_encode!(backing[1:2], 2, 0xaabbccdd, BigEndian()) == EncodeError(InsufficientSpace)
         @test_throws LightBoundsError encode!(backing[1:2], 2, 0xaabbccdd, BigEndian())
