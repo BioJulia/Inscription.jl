@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width, initial-scale=1.0"/><meta name="referrer" content="no-referrer"/><title>Reading and writing values · Inscription.jl</title><meta name="title" content="Reading and writing values · Inscription.jl"/><meta property="og:title" content="Reading and writing values · Inscription.jl"/><meta property="twitter:title" content="Reading and writing values · Inscription.jl"/><meta name="description" content="Documentation for Inscription.jl."/><meta property="og:description" content="Documentation for Inscription.jl."/><meta property="twitter:description" content="Documentation for Inscription.jl."/><script data-outdated-warner src="../assets/warner.js"></script><link href="https://cdnjs.cloudflare.com/ajax/libs/lato-font/3.0.0/css/lato-font.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/juliamono/0.63.2/juliamono.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/fontawesome.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/solid.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/brands.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.8/katex.min.css" rel="stylesheet" type="text/css"/><script>documenterBaseURL=".."</script><script src="https://cdnjs.cloudflare.com/ajax/libs/require.js/2.3.6/require.min.js" data-main="../assets/documenter.js"></script><script src="../search_index.js"></script><script src="../siteinfo.js"></script><script src="../../versions.js"></script><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../assets/themes/catppuccin-mocha.css" data-theme-name="catppuccin-mocha"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../assets/themes/catppuccin-macchiato.css" data-theme-name="catppuccin-macchiato"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../assets/themes/catppuccin-frappe.css" data-theme-name="catppuccin-frappe"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../assets/themes/catppuccin-latte.css" data-theme-name="catppuccin-latte"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../assets/themes/documenter-dark.css" data-theme-name="documenter-dark" data-theme-primary-dark/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../assets/themes/documenter-light.css" data-theme-name="documenter-light" data-theme-primary/><script src="../assets/themeswap.js"></script></head><body><div id="documenter"><nav class="docs-sidebar"><div class="docs-package-name"><span class="docs-autofit"><a href="../">Inscription.jl</a></span></div><button class="docs-search-query input is-rounded is-small is-clickable my-2 mx-auto py-1 px-2" id="documenter-search-query">Search docs (Ctrl + /)</button><ul class="docs-menu"><li><a class="tocitem" href="../">Inscription</a></li><li class="is-active"><a class="tocitem" href>Reading and writing values</a><ul class="internal"><li><a class="tocitem" href="#bulk-operations"><span>Bulk operations</span></a></li></ul></li><li><a class="tocitem" href="../custom/">Implementing a codec</a></li><li><a class="tocitem" href="../reference/">Reference</a></li></ul><div class="docs-version-selector field has-addons"><div class="control"><span class="docs-label button is-static is-size-7">Version</span></div><div class="docs-selector control is-expanded"><div class="select is-fullwidth is-size-7"><select id="documenter-version-selector"></select></div></div></div></nav><div class="docs-main"><header class="docs-navbar"><a class="docs-sidebar-button docs-navbar-link fa-solid fa-bars is-hidden-desktop" id="documenter-sidebar-button" href="#"></a><nav class="breadcrumb"><ul class="is-hidden-mobile"><li class="is-active"><a href>Reading and writing values</a></li></ul><ul class="is-hidden-tablet"><li class="is-active"><a href>Reading and writing values</a></li></ul></nav><div class="docs-right"><a class="docs-navbar-link" href="https://github.com/BioJulia/Inscription.jl" title="View the repository on GitHub"><span class="docs-icon fa-brands"></span><span class="docs-label is-hidden-touch">GitHub</span></a><a class="docs-navbar-link" href="https://github.com/BioJulia/Inscription.jl/blob/master/docs/src/usage.md" title="Edit source on GitHub"><span class="docs-icon fa-solid"></span></a><a class="docs-settings-button docs-navbar-link fa-solid fa-gear" id="documenter-settings-button" href="#" title="Settings"></a><a class="docs-article-toggle-button fa-solid fa-chevron-up" id="documenter-article-toggle-button" href="javascript:;" title="Collapse all docstrings"></a></div></header><article class="content" id="documenter-page"><h1 id="Reading-and-writing-values"><a class="docs-heading-anchor" href="#Reading-and-writing-values">Reading and writing values</a><a id="Reading-and-writing-values-1"></a><a class="docs-heading-anchor-permalink" href="#Reading-and-writing-values" title="Permalink"></a></h1><h3 id="Throwing-versus-nonthrowing-functions"><a class="docs-heading-anchor" href="#Throwing-versus-nonthrowing-functions">Throwing versus nonthrowing functions</a><a id="Throwing-versus-nonthrowing-functions-1"></a><a class="docs-heading-anchor-permalink" href="#Throwing-versus-nonthrowing-functions" title="Permalink"></a></h3><p>Most functions have an equivalent <code>try_*</code> version, e.g. <a href="../reference/#Inscription.load-Union{Tuple{T}, Tuple{BufferIO.AbstractBufReader, Type{T}, Encoding}} where T"><code>load</code></a> versus <a href="../reference/#Inscription.try_load-Union{Tuple{T}, Tuple{BufferIO.AbstractBufReader, Type{T}, Encoding}} where T"><code>try_load</code></a>. When encountering an <a href="../reference/#Inscription.EncodeError"><code>EncodeError</code></a> or <a href="../reference/#Inscription.DecodeError"><code>DecodeError</code></a>, the former throws it, whereas the latter returns it. Below, where such a split exists, I will show the throwing versions.</p><p>I recommend defaulting to the throwing versions, unless you want to explicitly handle errors at the call site. The throwing versions are faster on the happy path, and more user-friendly.</p><p>For the functions that read or write via BufferIO, errors that stem from the underlying I/O are thrown, even from the <code>try_*</code> functions. This is because it is not feasible to handle e.g. filesystem errors at the level of Inscription.jl. However, reaching the end of the file is not an I/O error, since that is part of normal operation. It is instead reported as a <code>DecodeError</code>.</p><h3 id="Encode-to-and-decode-from-byte-arrays"><a class="docs-heading-anchor" href="#Encode-to-and-decode-from-byte-arrays">Encode to and decode from byte arrays</a><a id="Encode-to-and-decode-from-byte-arrays-1"></a><a class="docs-heading-anchor-permalink" href="#Encode-to-and-decode-from-byte-arrays" title="Permalink"></a></h3><p>Read a value from a byte array with <a href="../reference/#Inscription.decode-Union{Tuple{T}, Tuple{Any, Integer, Type{T}, Encoding}} where T"><code>decode</code></a>, and store a value into a byte array with <a href="../reference/#Inscription.encode!-Union{Tuple{T}, Tuple{Any, Integer, T, Encoding}} where T"><code>encode!</code></a>.</p><pre><code class="language-julia hljs">using Inscription
+const LE = LittleEndian()
+
+bytes = zeros(UInt8, 6)
+
+# Encode two numbers
+n = encode!(bytes, 1, UInt16(42), LE)
+encode!(bytes, 1 + n, UInt32(1000), LE)
+
+# Decode them again
+(decode(bytes, UInt16, LE), decode(bytes, 3, UInt32, LE))
+
+# output
+
+(0x002a, 0x000003e8)</code></pre><h3 id="Read-from-and-write-to-an-I/O-type"><a class="docs-heading-anchor" href="#Read-from-and-write-to-an-I/O-type">Read from and write to an I/O type</a><a id="Read-from-and-write-to-an-I/O-type-1"></a><a class="docs-heading-anchor-permalink" href="#Read-from-and-write-to-an-I/O-type" title="Permalink"></a></h3><p><a href="../reference/#Inscription.load-Union{Tuple{T}, Tuple{BufferIO.AbstractBufReader, Type{T}, Encoding}} where T"><code>load</code></a> reads from a BufferIO <code>AbstractBufReader</code>, advances the reader, and returns the value. <a href="../reference/#Inscription.store-Union{Tuple{T}, Tuple{BufferIO.AbstractBufWriter, T, Encoding}} where T"><code>store</code></a> writes into a BufferIO <code>AbstractBufWriter</code>, advances the writer, and returns the number of bytes written.</p><pre><code class="language-julia hljs">using Inscription, BufferIO
+const BE = BigEndian()
+
+writer = VecWriter()
+store(writer, UInt16(2), BE)
+store(writer, &#39;ø&#39;, UTF8())
+
+reader = CursorReader(writer.vec)
+@assert load(reader, UInt16, BE) == 2
+load(reader, Char, UTF8()) == &#39;ø&#39;
+
+# output
+
+true</code></pre><h3 id="Read-variable-length-data"><a class="docs-heading-anchor" href="#Read-variable-length-data">Read variable-length data</a><a id="Read-variable-length-data-1"></a><a class="docs-heading-anchor-permalink" href="#Read-variable-length-data" title="Permalink"></a></h3><p>When encoded values vary in size, you may not know which index to pass to <a href="../reference/#Inscription.decode-Union{Tuple{T}, Tuple{Any, Integer, Type{T}, Encoding}} where T"><code>decode</code></a> to get the next value. Consider a sequence of UTF-8 encoded <code>Char</code>s. The first one starts at index 1, but since an encoded <code>Char</code> takes up between 1 and 4 bytes in UTF-8, the second <code>Char</code> could start at any index from 2 to 5.</p><p>To solve this, use <a href="../reference/#Inscription.decode_next-Union{Tuple{T}, Tuple{Any, Integer, Type{T}, Encoding}} where T"><code>decode_next</code></a>, which returns <code>(value, next_index)</code>, where <code>next_index</code> is the index immediately after the end of the encoded value:</p><pre><code class="language-julia hljs">using Inscription
+using MemoryViews: MemoryView
+
+bytes = MemoryView(&quot;aø!&quot;)
+a, i = decode_next(bytes, 1, Char, UTF8())
+b, j = decode_next(bytes, i, Char, UTF8())
+(a, i, b, j)
+
+# output
+
+(&#39;a&#39;, 2, &#39;ø&#39;, 4)</code></pre><h3 id="Read-variable-length-data-of-a-known-size"><a class="docs-heading-anchor" href="#Read-variable-length-data-of-a-known-size">Read variable-length data of a known size</a><a id="Read-variable-length-data-of-a-known-size-1"></a><a class="docs-heading-anchor-permalink" href="#Read-variable-length-data-of-a-known-size" title="Permalink"></a></h3><p>Consider a hypothetical encoding of integers into ASCII decimal, e.g. <code>123</code> is encoded as the bytes of the string <code>&quot;123&quot;</code>. The bytes <code>&quot;123&quot;</code> could be read as:</p><ol><li>The single integer <code>123</code></li><li>The two integers <code>12</code> and <code>3</code></li><li>The two integers <code>1</code> and <code>23</code></li><li>The three integers <code>1</code>, <code>2</code> and <code>3</code></li></ol><p>Disambiguating these requires knowing the size of each encoded value beforehand. The functions <a href="../reference/#Inscription.decode_exact-Union{Tuple{T}, Tuple{Any, Integer, Type{T}, Encoding}} where T"><code>decode_exact</code></a> and <a href="../reference/#Inscription.load_exact-Union{Tuple{T}, Tuple{BufferIO.AbstractBufReader, Integer, Type{T}, Encoding}} where T"><code>load_exact</code></a> read a value which must take up an exact number of bytes: <code>decode_exact</code> uses all bytes from the given index to the end of the array, and <code>load_exact</code> uses the next <code>n</code> bytes of the I/O.</p><p>Below, I read the two bytes of the UTF-8 encoded <code>&#39;é&#39;</code> as two malformed <code>Char</code>s of 1 byte each:</p><pre><code class="language-julia hljs">using Inscription
+using BufferIO: CursorReader
+
+io = CursorReader(&quot;é&quot;) # 0xc3 0xa9 in UTF-8
+a = load_exact(io, 1, Char, UTF8())
+b = load_exact(io, 1, Char, UTF8())
+
+(a, b)
+
+# output
+
+(&#39;\xc3&#39;, &#39;\xa9&#39;)</code></pre><h2 id="bulk-operations"><a class="docs-heading-anchor" href="#bulk-operations">Bulk operations</a><a id="bulk-operations-1"></a><a class="docs-heading-anchor-permalink" href="#bulk-operations" title="Permalink"></a></h2><p>When reading or writing whole arrays of values, it may be much faster to process them in bulk.</p><h3 id="Process-whole-arrays-or-throw"><a class="docs-heading-anchor" href="#Process-whole-arrays-or-throw">Process whole arrays or throw</a><a id="Process-whole-arrays-or-throw-1"></a><a class="docs-heading-anchor-permalink" href="#Process-whole-arrays-or-throw" title="Permalink"></a></h3><p>The following functions always process one of their arrays in its entirety - e.g. <code>decode_all!</code> fills its whole destination array. If they can&#39;t, because there is not enough data or because a value is invalid, they throw a <code>DecodeError</code> or <code>EncodeError</code>. The exception is when the destination of <code>encode_all!</code> is too short: like <a href="../reference/#Inscription.encode!-Union{Tuple{T}, Tuple{Any, Integer, T, Encoding}} where T"><code>encode!</code></a>, it then throws a <code>LightBoundsError</code>.</p><ul><li><a href="../reference/#Inscription.decode_all!-Tuple{Any, Any, Encoding}"><code>decode_all!</code></a>: Decode elements from a byte array into an array of eltype <code>T</code>, until the destination is filled.</li><li><a href="../reference/#Inscription.encode_all!-Tuple{Any, Any, Encoding}"><code>encode_all!</code></a>: Encode elements from an array of eltype <code>T</code> into a byte array, until the source is exhausted.</li><li><a href="../reference/#Inscription.load_all!-Tuple{BufferIO.AbstractBufReader, Any, Encoding}"><code>load_all!</code></a>: Load elements into an array of eltype <code>T</code> from an <code>AbstractBufReader</code>, until the array is full.</li><li><a href="../reference/#Inscription.store_all-Tuple{BufferIO.AbstractBufWriter, Any, Encoding}"><code>store_all</code></a>: Store every element from an array of eltype <code>T</code> into an <code>AbstractBufWriter</code>.</li></ul><p>Below, an array is round-tripped through a byte array, and through BufferIO:</p><pre><code class="language-julia hljs">using Inscription, BufferIO
+const LE = LittleEndian()
+
+values = UInt16[1, 2, 3]
+
+# Through a byte array
+bytes = zeros(UInt8, 6)
+encode_all!(bytes, values, LE)
+decoded = zeros(UInt16, 3)
+decode_all!(decoded, bytes, LE)
+@assert decoded == values
+
+# Through BufferIO
+writer = VecWriter()
+store_all(writer, values, LE)
+loaded = zeros(UInt16, 3)
+load_all!(CursorReader(writer.vec), loaded, LE)
+loaded == values
+
+# output
+
+true</code></pre><h3 id="Process-whole-arrays,-returning-errors"><a class="docs-heading-anchor" href="#Process-whole-arrays,-returning-errors">Process whole arrays, returning errors</a><a id="Process-whole-arrays,-returning-errors-1"></a><a class="docs-heading-anchor-permalink" href="#Process-whole-arrays,-returning-errors" title="Permalink"></a></h3><p>Just like the scalar functions have <code>try_*</code> variants, which return errors as values instead of throwing them, the bulk operations have <code>*_prefix</code> variants. These are not called <code>try_*</code>, because a bulk operation may process some elements successfully before encountering an error. Hence, even on error, these functions may have read or written some elements.</p><p>The error is returned as <a href="../reference/#Inscription.BulkFailure"><code>BulkFailure</code></a> - a type which stores the number of elements and bytes successfully read or written, as well as the error encountered. Like for the <code>try_*</code> functions, underlying I/O errors are not caught, so these functions may still throw.</p><ul><li><a href="../reference/#Inscription.decode_prefix!-Tuple{Any, Any, Encoding}"><code>decode_prefix!</code></a>: Decode elements from a byte array into an array of eltype <code>T</code>.</li><li><a href="../reference/#Inscription.encode_prefix!-Tuple{Any, Any, Encoding}"><code>encode_prefix!</code></a>: Encode elements from an array of eltype <code>T</code> into a byte array.</li><li><a href="../reference/#Inscription.load_prefix!-Tuple{BufferIO.AbstractBufReader, Any, Encoding}"><code>load_prefix!</code></a>: Load elements from an <code>AbstractBufReader</code> into an array of eltype <code>T</code>.</li><li><a href="../reference/#Inscription.store_prefix-Tuple{BufferIO.AbstractBufWriter, Any, Encoding}"><code>store_prefix</code></a>: Store elements from an array of eltype <code>T</code> into an <code>AbstractBufWriter</code>.</li></ul><p>Below, <a href="../reference/#Inscription.decode_prefix!-Tuple{Any, Any, Encoding}"><code>decode_prefix!</code></a> decodes <code>Bool</code>s until it meets the byte <code>0x07</code>, which is not a valid encoded <code>Bool</code>. The elements before the invalid one are still written to the destination:</p><pre><code class="language-julia hljs">using Inscription
+
+bytes = [0x01, 0x00, 0x07, 0x01]
+dst = zeros(Bool, 4)
+result = decode_prefix!(dst, bytes, LittleEndian())
+if result isa BulkFailure
+    println(&quot;Decoded &quot;, result.elements, &quot; elements before error:&quot;)
+    showerror(stdout, result.error)
+    println()
+end
+dst[1:2]
+
+# output
+
+Decoded 2 elements before error:
+DecodeError: Invalid data: the bytes are not a valid encoded value of the requested type
+2-element Vector{Bool}:
+ 1
+ 0</code></pre><h3 id="Process-in-chunks"><a class="docs-heading-anchor" href="#Process-in-chunks">Process in chunks</a><a id="Process-in-chunks-1"></a><a class="docs-heading-anchor-permalink" href="#Process-in-chunks" title="Permalink"></a></h3><p>When reading from an <code>AbstractBufReader</code> or writing to an <code>AbstractBufWriter</code>, it is usually more efficient to process chunks that match the I/O&#39;s buffer size. The functions <a href="../reference/#Inscription.load_chunk!-Tuple{BufferIO.AbstractBufReader, Any, Encoding}"><code>load_chunk!</code></a> and <a href="../reference/#Inscription.store_chunk-Tuple{BufferIO.AbstractBufWriter, Any, Encoding}"><code>store_chunk</code></a> read or write an implementation-defined number of elements. On success, this is at least one, unless the array passed is empty. Like the <code>*_prefix</code> functions, they return <a href="../reference/#Inscription.BulkFailure"><code>BulkFailure</code></a> if a <code>DecodeError</code> or <code>EncodeError</code> is encountered.</p><p>Below, <a href="../reference/#Inscription.load_chunk!-Tuple{BufferIO.AbstractBufReader, Any, Encoding}"><code>load_chunk!</code></a> is used to load an unknown number of values until the reader reaches EOF. Each chunk is loaded into a reusable buffer and then copied out:</p><pre><code class="language-julia hljs">using Inscription, BufferIO
+const BE = BigEndian()
+
+reader = CursorReader(UInt8[0x00, 0x01, 0x00, 0x02, 0x00, 0x03])
+buffer = zeros(UInt16, 2)
+values = UInt16[]
+while true
+    result = load_chunk!(reader, buffer, BE)
+    if result isa BulkFailure
+        append!(values, view(buffer, 1:result.elements))
+        result.error.kind === DecodeErrorKinds.EndOfInput &amp;&amp; break
+        throw(result.error)
+    end
+    (n_elements, _) = result
+    append!(values, view(buffer, 1:n_elements))
+end
+values
+
+# output
+
+3-element Vector{UInt16}:
+ 0x0001
+ 0x0002
+ 0x0003</code></pre></article><nav class="docs-footer"><a class="docs-footer-prevpage" href="../">« Inscription</a><a class="docs-footer-nextpage" href="../custom/">Implementing a codec »</a><div class="flexbox-break"></div><p class="footer-message">Powered by <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> and the <a href="https://julialang.org/">Julia Programming Language</a>.</p></nav></div><div class="modal" id="documenter-settings"><div class="modal-background"></div><div class="modal-card"><header class="modal-card-head"><p class="modal-card-title">Settings</p><button class="delete"></button></header><section class="modal-card-body"><p><label class="label">Theme</label><div class="select"><select id="documenter-themepicker"><option value="auto">Automatic (OS)</option><option value="documenter-light">documenter-light</option><option value="documenter-dark">documenter-dark</option><option value="catppuccin-latte">catppuccin-latte</option><option value="catppuccin-frappe">catppuccin-frappe</option><option value="catppuccin-macchiato">catppuccin-macchiato</option><option value="catppuccin-mocha">catppuccin-mocha</option></select></div></p><hr/><p>This document was generated with <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> version 1.20.0 on <span class="colophon-date" title="Tuesday 22 December 2026 14:06">Tuesday 22 December 2026</span>. Using Julia version 1.13.5.</p></section><footer class="modal-card-foot"></footer></div></div></div></body></html>
