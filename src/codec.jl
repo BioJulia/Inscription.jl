@@ -43,7 +43,7 @@ end
     return if scheme isa BitsScheme
         bits_encoded_size(T)
     elseif scheme isa Proxy
-        codec_size(f, proxy_type(scheme), enc)
+        codec_size(f, proxy_type(scheme), scheme.enc)
     else
         val_size(f, f(T, enc), T, enc)
     end

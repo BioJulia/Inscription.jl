@@ -1,6 +1,6 @@
 @testset "Proxies" begin
-    @test codec_scheme(Span, LittleEndian()) === Proxy{NTuple{2, UInt16}}()
-    @test codec_scheme(Glyph, LittleEndian()) === Manual()
+    @test codec_scheme(Span, LittleEndian()) === Proxy{NTuple{2, UInt16}}(LittleEndian())
+    @test codec_scheme(Glyph, Latin1()) === Manual()
     @test max_encoded_size(Span, BigEndian()) == 4
     @test max_encoded_size(Sparse, LittleEndian()) == 5
     @test max_encoded_size(Glyph, UTF8()) == 4
@@ -70,6 +70,60 @@
     @test is_failure(store_prefix(io, narrows, e), 2, 4, InvalidValue)
     @test io.vec == [0x00, 0x01, 0x00, 0x02]
 
+    # Proxies with another encoding
+    r = Rerouted()
+    @test_throws MethodError Proxy{UInt32}()
+    @test encoded_bytes(0x01020304, r) == [0x01, 0x02, 0x03, 0x04]
+    @test decode(MemoryView([0x01, 0x02, 0x03, 0x04]), UInt32, r) === 0x01020304
+    @test max_encoded_size(Sparse, r) == 5
+    @test encoded_bytes(Sparse(0x01, 0x02030405), r) == [0x01, 0x05, 0x04, 0x03, 0x02]
+    @test encoded_bytes('é', r) == codeunits("é")
+    @test max_encoded_size(Glyph, LittleEndian()) == 4
+    @test encoded_bytes(Glyph('é'), LittleEndian()) == codeunits("é")
+    @test Inscription.decode_invalid_type(UInt8, r) == Inscription.decode_invalid_type(UInt8, Digits())
+    @test Inscription.encode_invalid_type(UInt8, r) == Inscription.encode_invalid_type(UInt8, Digits())
+    @test try_decode(MemoryView(b"x"), UInt8, r) === try_decode(MemoryView(b"x"), UInt8, Digits())
+    @test try_decode(MemoryView(b"x"), UInt8, r) isa DecodeError
+    io = VecWriter()
+    store_all(io, MemoryView(UInt32[1, 2]), r)
+    @test io.vec == [0, 0, 0, 1, 0, 0, 0, 2]
+    ints = zeros(UInt32, 2)
+    load_all!(CursorReader(io.vec), MemoryView(ints), r)
+    @test ints == [1, 2]
+    @test (@inferred decode(MemoryView(io.vec), UInt32, r)) === 0x00000001
+
+    # Proxies of a bits scheme have a fixed size, so short input is always an error
+    fixed(T, e) = Inscription.proxies_bits_scheme(codec_scheme(T, e))
+    for (T, e) in (
+            (Span, LittleEndian()), (Nest, BigEndian()), (Narrow, BigEndian()),
+            (Bounded, LittleEndian()), (UInt32, r),
+        )
+        @test fixed(T, e)
+        N = max_encoded_size(T, e)
+        mem = MemoryView(fill(0x01, N + 2)) # valid for all the types
+        for len in 0:(N + 2), i in 1:(len + 1)
+            result = try_decode_next(mem[1:len], i, T, e)
+            left = len - i + 1
+            if left ≥ N
+                @test result === (decode(mem, T, e), i + N)
+            else
+                @test is_err(result, iszero(left) ? EndOfInput : Truncated)
+            end
+        end
+        for i in (typemin(Int), -1, 0, N + 4, typemax(Int))
+            @test_throws LightBoundsError try_decode(mem, i, T, e)
+        end
+    end
+    # Not when the proxy is a bits type whose encoded values vary in size
+    @test isbitstype(Char)
+    @test !fixed(Glyph, UTF8())
+    @test !fixed(Glyph, LittleEndian())
+    @test !fixed(Char, r)
+    # Nor for a tuple encoded element by element, or a type without a proxy
+    @test !fixed(Sparse, LittleEndian())
+    @test !fixed(UInt32, LittleEndian())
+    @test try_decode_next(MemoryView(b"a"), 1, Glyph, UTF8()) === (Glyph('a'), 2)
+
     # Proxies that can't be used
     message(T) =
     try
@@ -78,7 +132,7 @@
         sprint(showerror, e)
     end
     @test occursin("The proxy `Integer` of `AbstractProxied` is not a concrete type", message(AbstractProxied))
-    @test occursin("`SelfProxied` can't be its own proxy", message(SelfProxied))
+    @test occursin("`SelfProxied` with `LittleEndian()` can't be its own proxy", message(SelfProxied))
     @test occursin("The proxy `1` of `NotTypeProxied` is not a concrete type", message(NotTypeProxied))
     for T in (AbstractProxied, SelfProxied, NotTypeProxied)
         @test_throws ArgumentError try_decode(MemoryView(zeros(UInt8, 8)), T, LittleEndian())

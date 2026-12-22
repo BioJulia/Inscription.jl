@@ -174,7 +174,7 @@ struct Asymmetric end
 struct AsymmetricProxy end
 Inscription.codec_max_encoded_size(::Type{Asymmetric}, ::BigEndian) = Unbounded()
 Inscription.codec_max_output_size(::Type{Asymmetric}, ::BigEndian) = Val(2)
-Inscription.codec_scheme(::Type{AsymmetricProxy}, ::BigEndian) = Proxy{Asymmetric}()
+Inscription.codec_scheme(::Type{AsymmetricProxy}, enc::BigEndian) = Proxy{Asymmetric}(enc)
 Inscription.try_to_proxy(::AsymmetricProxy, ::BigEndian) = Asymmetric()
 Inscription.try_from_proxy(::Type{AsymmetricProxy}, ::Asymmetric, ::BigEndian) = AsymmetricProxy()
 # Accept any number of leading zeros and leave the delimiter for the next field.

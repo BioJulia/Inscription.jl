@@ -20,7 +20,7 @@ to the following bytes `[0x04, 0x03, 0x02, 0x01]`.
 
 Codecs for the `Endianness` encodings can be automatically implemented by declaring the type
 [`RawBits`](@ref) or [`ValidatedBits`](@ref), and a type can be encoded as another
-type with any encoding by declaring a [`Proxy`](@ref). See [`CodecScheme`](@ref).
+type, or with another encoding, by declaring a [`Proxy`](@ref). See [`CodecScheme`](@ref).
 
 See also: [`Endianness`](@ref), [`CodecScheme`](@ref)
 """

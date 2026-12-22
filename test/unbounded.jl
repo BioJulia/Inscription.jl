@@ -19,7 +19,7 @@ struct Entry
     flag::Bool
 end
 const EntryTuple = Tuple{UInt32, LengthPrefixed, NulTerminated, Bool}
-Inscription.codec_scheme(::Type{Entry}, ::Endianness) = Proxy{EntryTuple}()
+Inscription.codec_scheme(::Type{Entry}, enc::Endianness) = Proxy{EntryTuple}(enc)
 Inscription.try_to_proxy(x::Entry, ::Endianness) = (x.id, x.name, x.alias, x.flag)
 function Inscription.try_from_proxy(::Type{Entry}, t::EntryTuple, ::Endianness)
     return iszero(t[1]) ? Invalid() : Entry(t...)
